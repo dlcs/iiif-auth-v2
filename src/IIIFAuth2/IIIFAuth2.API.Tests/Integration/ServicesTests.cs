@@ -3,7 +3,6 @@ using IIIF;
 using IIIF.Auth.V2;
 using IIIF.Presentation.V3.Strings;
 using IIIF.Serialisation;
-using IIIFAuth2.API.Tests.Infrastructure;
 using IIIFAuth2.API.Tests.TestingInfrastructure;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
@@ -351,7 +350,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         var expectedIds = expected.Select(e => "http://localhost/auth/v2/access/99/" + e
             .Replace("{ipService}", DatabaseFixture.IpRestrictionService)
             .Replace("{oidcService}", DatabaseFixture.OidcService)).ToList();
-        var ids = probeService.Service.Cast<AuthAccessService2>().Select(s => s.Id).ToList();
+        var ids = probeService.Service!.Cast<AuthAccessService2>().Select(s => s.Id).ToList();
         ids.Should().BeEquivalentTo(expectedIds);
         if (expected[0] == "{ipService}") ids[0].Should().Be(expectedIds[0], "external service is first");
     }
