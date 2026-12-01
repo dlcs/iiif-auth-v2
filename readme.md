@@ -44,9 +44,25 @@ Omit it if the location shouldn't be advertised, and generic wording ("Only avai
 
 IpRestriction providers should only have a `default` configuration. Host-specific keys are looked up using the request host, but IP roles are evaluated on `probe_internal` and `verifyaccess`, which Orchestrator calls internally. So the host is the one Orchestrator uses to call this service, not the public host, unless Orchestrator forwards `x-forwarded-host`. The `external` access service's default label and token service errors always use `default`.
 
-Roles granted by an IpRestriction provider should belong to an access service with `external` profile. These are output first in services descriptions, without a logout service. They have an `id`, which the spec says "should not" be present and clients must ignore, so the service can be referenced, e.g. declared once in a Manifest and referenced by id. Opening it returns a "not interactive" error. The `external` service is only output for [role entries](#probe-and-verifyaccess-requests) made entirely of IP roles. In an entry that also needs another role (e.g. `ip:reading-room+clickthrough`) only the other role's service is output: being at the location alone doesn't grant access, so the client must not treat the external service as sufficient. The probe explains the location requirement.
+IpRestriction providers can only be offered by access services with `external` profile. These are output first in services descriptions, without a logout service. They have an `id`, which the spec says "should not" be present and clients must ignore, so the service can be referenced, e.g. declared once in a Manifest and referenced by id. Opening it returns a "not interactive" error. The `external` service is only output for [role entries](#probe-and-verifyaccess-requests) made entirely of IP roles. In an entry that also needs another role (e.g. `ip:reading-room+clickthrough`) only the other role's service is output: being at the location alone doesn't grant access, so the client must not treat the external service as sufficient. The probe explains the location requirement.
 
 Appointment asset patterns are stored as jsonb (`appointments.asset_patterns`), e.g. `{"space": [1], "string1": ["LIDDLE/WW2/HFIU/*"]}`. All fields given must match, and a field matches if any of its values match. Fields are `customer`, `space`, `number1-3` (equality), `scopes`, `tags` (exact, any of the asset's values) and `string1-3`. `string1-3` match exactly, unless the value ends with `*`, which matches anything starting with the value before it (`LIDDLE/*` matches `LIDDLE/WW2` but not `LIDDLE`). `*` elsewhere, and `/`, are literal. `customer` and `space` come from the deliverable id; other fields need asset metadata, so they never match a GET request. DLCS number references default to 0, so `number1-3` can't distinguish 0 from unset: a pattern of `0` matches assets with no value. Orchestrator sends empty string references as null, so they never match.
+
+## Access Services
+
+Each role is offered by one role provider (`roles.role_provider_id`), and each access service offers one or more role providers (`access_service_role_providers`). A role provider can grant more roles than it is offered for, e.g. an OIDC provider whose claim mapping also grants `clickthrough`: a signed-in user can then see clickthrough assets without accepting the terms, but those assets only offer the clickthrough service.
+
+`/services/` picks access services from the providers of an asset's roles:
+
+* `external`: one service per IpRestriction provider, only for role entries made entirely of `ip:` roles.
+* Oidc and Appointment providers, across all entries: **one** service, the one whose providers match exactly, else the smallest one offering them all (ties broken by name). If none offers them all, an error is logged and each provider's own service is output instead.
+* Clickthrough: one service per provider, as each has its own terms.
+
+They are output in that order (external, then sign-in/appointment, then clickthrough), as some clients only use the first `active` service. An asset with `staff` (Oidc) and `appointment:x` roles, whether as `staff,appointment:x` or `staff+appointment:x`, gets one service offering both. An asset with only `staff` gets the service offering only that Oidc provider, if there is one.
+
+Opening an access service with one provider behaves as before. Opening one with several renders a choice page with a link per provider (`/access/{customerId}/{name}?provider={roleProviderId}`), labelled with the provider's `gestureTitle`, or "Sign in" / "Enter an appointment key". The page title is the service's `label`. Appointment keys can be posted to any service offering an Appointment provider.
+
+The OAuth2 callback is per access service, `/access/{customerId}/{name}/oauth2/callback`, so each access service offering an Oidc provider needs its callback URL registered with that identity provider. The provider sign-in started with is recorded on the role provision token, so a service can offer several Oidc providers.
 
 ## Probe and VerifyAccess requests
 
