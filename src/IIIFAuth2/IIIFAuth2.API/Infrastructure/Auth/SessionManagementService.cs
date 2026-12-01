@@ -34,8 +34,8 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them (null
-    /// if not granting roles, e.g. OIDC state)
+    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them, or
+    /// for OIDC state the provider sign-in started with
     /// </summary>
     public async Task<string> CreateRoleProvisionToken(int customerId, IReadOnlyCollection<string> roles, string origin,
         Guid? roleProviderId, CancellationToken cancellationToken)

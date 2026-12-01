@@ -6,6 +6,7 @@ using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
+using Microsoft.EntityFrameworkCore;
 
 namespace IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning;
 
@@ -83,7 +84,7 @@ public class RoleProviderService
             {
                 // For OIDC the initial request needs to head off to identity provider first
                 var oidcResult = await oidcRoleProviderHandler.InitiateLoginRequest(customerId, requestOrigin,
-                    accessService, providerConfiguration, cancellationToken);
+                    accessService, providerId, providerConfiguration, cancellationToken);
                 return oidcResult;
             }
             case RoleProviderType.IpRestriction:
@@ -110,18 +111,25 @@ public class RoleProviderService
         var accessService = await GetAccessServices(customerId, accessServiceName);
         if (accessService == null) return null;
 
-        // shortcut: assumes a single OIDC provider per service, the token's provider is used in Step 4
+        // Use the provider login was started with. Tokens issued before this was recorded have none, the service's
+        // only OIDC provider is used for those
+        var tokenProviderId = await dbContext.RoleProvisionTokens.AsNoTracking()
+            .Where(t => t.Id == roleProvisionToken && t.Customer == customerId)
+            .Select(t => t.RoleProviderId)
+            .SingleOrDefaultAsync(cancellationToken);
         var oidcProviders = GetProviderConfigurationsForHost(accessService)
             .Where(p => p.Configuration is OidcConfiguration)
+            .Where(p => tokenProviderId == null || p.RoleProviderId == tokenProviderId)
             .ToList();
-        if (oidcProviders is not [var (_, providerConfiguration)])
+        if (oidcProviders is not [var (roleProviderId, providerConfiguration)])
         {
-            logger.LogWarning("AccessService '{AccessServiceId}' has {Count} OIDC RoleProviders, expected 1",
-                accessService.Id, oidcProviders.Count);
-            return null;
+            logger.LogWarning(
+                "AccessService '{AccessServiceId}' has {Count} OIDC RoleProviders matching token provider {RoleProviderId}, expected 1",
+                accessService.Id, oidcProviders.Count, tokenProviderId);
+            return HandleRoleProvisionResponse.Error("Auth code invalid");
         }
 
-        var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvisionToken, authCode,
+        var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProviderId, roleProvisionToken, authCode,
             accessService, providerConfiguration, cancellationToken);
         return result;
     }

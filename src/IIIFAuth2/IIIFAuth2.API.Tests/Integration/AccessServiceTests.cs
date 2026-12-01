@@ -480,6 +480,103 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task AccessService_Oidc_RecordsRoleProviderOnStateToken()
+    {
+        // Arrange
+        var path =
+            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.OidcRoleProviderId}";
+        string? state = null;
+        A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
+                A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
+                A<CancellationToken>._))
+            .Invokes((OidcConfiguration _, AccessService _, string s, CancellationToken _) => state = s)
+            .Returns(new Uri("http://sample.idp/authorize"));
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var token = await dbContext.RoleProvisionTokens.AsNoTracking().SingleAsync(t => t.Id == state);
+        token.RoleProviderId.Should().Be(dbFixture.OidcRoleProviderId);
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_UsesStateTokenRoleProvider_IfServiceOffersSeveralOidc()
+    {
+        // Arrange - customer specific to this test as customer records are cached
+        const int customer = 9402;
+        RoleProvider Oidc(string clientId) => new()
+        {
+            Id = Guid.NewGuid(), Customer = customer,
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration
+                {
+                    Config = RoleProviderType.Oidc, Provider = "auth0", Domain = "http://idp.test",
+                    ClientId = clientId, ClientSecret = "secret", ClaimType = "roles"
+                }
+            }
+        };
+        var okta = Oidc("okta");
+        var entra = Oidc("entra");
+        await dbContext.AccessServices.AddAsync(new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "staff", Profile = AccessServiceProfiles.Active,
+            RoleProviders = [okta, entra]
+        });
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = customer, Used = false,
+            Origin = "http://whatever.here/", RoleProviderId = entra.Id
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_UsesStateTokenRoleProvider_IfServiceOffersSeveralOidc);
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                A<CancellationToken>._))
+            .ReturnsLazily((OidcConfiguration c, AccessService _, string _, CancellationToken _) =>
+                new List<string> { $"{c.ClientId}-role" });
+
+        // Act
+        var response = await httpClient.GetAsync(
+            $"/access/{customer}/staff/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
+
+        // Assert - different host so roles are on the significant gesture token
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        var tokenId = (document.QuerySelector("form>#SingleUseToken") as IHtmlInputElement)!.Value;
+        var token = await dbContext.RoleProvisionTokens.AsNoTracking().SingleAsync(t => t.Id == tokenId);
+        token.Roles.Should().Equal("entra-role");
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_RendersWindowClose_IfStateTokenRoleProviderNotOffered()
+    {
+        // Arrange
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.ClickthroughRoleProviderId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_RendersWindowClose_IfStateTokenRoleProviderNotOffered);
+        var path =
+            $"/access/99/{DatabaseFixture.CombinedService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        (await dbContext.SessionUsers.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task AccessService_OAuth2Callback_Returns404_IfAccessServiceNotFound()
     {
         // Arrange

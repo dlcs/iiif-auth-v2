@@ -33,17 +33,18 @@ public class OidcRoleProviderHandler
     }
 
     /// <summary>
-    /// Generate redirect link to send user to idp
+    /// Generate redirect link to send user to idp. The role-provider is recorded on the state token so the callback
+    /// uses the same provider
     /// </summary>
     public async Task<HandleRoleProvisionResponse> InitiateLoginRequest(int customerId, Uri requestOrigin,
-        AccessService accessService, IProviderConfiguration providerConfiguration,
+        AccessService accessService, Guid roleProviderId, IProviderConfiguration providerConfiguration,
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<OidcConfiguration>();
         ValidateProviderIsSupported(configuration);
 
         var roleProvisionTokenId = await sessionManagementService.CreateRoleProvisionToken(customerId,
-            Array.Empty<string>(), requestOrigin.ToString(), null, cancellationToken);
+            Array.Empty<string>(), requestOrigin.ToString(), roleProviderId, cancellationToken);
         
         var loginUrl = await auth0Client.GetAuthLoginUrl(configuration, accessService, roleProvisionTokenId, cancellationToken);
         return HandleRoleProvisionResponse.Redirect(loginUrl);
@@ -52,7 +53,7 @@ public class OidcRoleProviderHandler
     /// <summary>
     /// Handle callback from idp, validate roleProvisionToken, exchange authCode for jwt + calculate DLCS roles
     /// </summary>
-    public async Task<HandleRoleProvisionResponse> HandleLoginCallback(int customerId, string roleProvisionToken,
+    public async Task<HandleRoleProvisionResponse> HandleLoginCallback(int customerId, Guid roleProviderId, string roleProvisionToken,
         string authCode, AccessService accessService, IProviderConfiguration providerConfiguration,
         CancellationToken cancellationToken = default)
     {
@@ -78,7 +79,7 @@ public class OidcRoleProviderHandler
 
         if (roles.IsNullOrEmpty()) return HandleRoleProvisionResponse.Error("Unable to get DLCS roles for user");
 
-        return await roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviders.Single().Id, requestUri,
+        return await roleProvisionGranter.CompleteRequest(customerId, roleProviderId, requestUri,
             configuration,
             () => Task.FromResult(roles), cancellationToken);
     }
