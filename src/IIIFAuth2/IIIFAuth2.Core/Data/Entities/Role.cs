@@ -12,13 +12,12 @@ public class Role : IHaveCustomer
     public int Customer { get; set; }
 
     /// <summary>
-    /// This is the main AccessService for this Role - the one that will be rendered on IIIF manifests 
+    /// The RoleProvider offered for this role - its access service is rendered on IIIF manifests
     /// </summary>
     /// <remarks>
-    /// Multiple AccessServices may be able to grant this role - this link is to indicate the primary service to use for
-    /// this role.
+    /// Other providers may also be able to grant this role (e.g. via OIDC claim mapping), this is the one offered
     /// </remarks>
-    public Guid AccessServiceId { get; set; }
+    public Guid RoleProviderId { get; set; }
     
     public string Name { get; set; } = null!;
 }

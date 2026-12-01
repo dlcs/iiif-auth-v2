@@ -317,11 +317,11 @@ public class AppointmentRoleEvaluatorTests
             Customer = customer,
             Name = $"service-{Guid.NewGuid():N}",
             Profile = AccessServiceProfiles.Active,
-            RoleProvider = roleProvider,
+            RoleProviders = [roleProvider],
         };
         await dbContext.AccessServices.AddAsync(accessService);
         await dbContext.Roles.AddAsync(new Role
-            { Id = roleId, Customer = customer, Name = name, AccessServiceId = accessService.Id });
+            { Id = roleId, Customer = customer, Name = name, RoleProviderId = roleProvider.Id });
         await dbContext.SaveChangesAsync();
         return roleId;
     }

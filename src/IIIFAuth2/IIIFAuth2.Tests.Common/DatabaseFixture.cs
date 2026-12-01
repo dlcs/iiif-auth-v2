@@ -77,7 +77,7 @@ public class DatabaseFixture : IAsyncLifetime
         DbContext.Database.ExecuteSqlRaw("DELETE FROM session_appointments;");
         DbContext.Database.ExecuteSqlRaw("DELETE FROM appointments;");
         DbContext.Database.ExecuteSqlRaw("DELETE FROM session_users;");
-        DbContext.Database.ExecuteSqlRaw($"DELETE FROM roles WHERE access_service_id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}');");
+        DbContext.Database.ExecuteSqlRaw($"DELETE FROM roles WHERE role_provider_id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM access_services WHERE id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM role_providers WHERE id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM customer_cookie_domains WHERE customer != '{Customer}';");
@@ -144,7 +144,7 @@ public class DatabaseFixture : IAsyncLifetime
             Id = ClickthroughAccessId,
             Name = ClickthroughService,
             Profile = AccessServiceProfiles.Active,
-            RoleProvider = clickthroughRoleProvider
+            RoleProviders = [clickthroughRoleProvider]
         };
         var oidcAccessService = new AccessService
         {
@@ -152,7 +152,7 @@ public class DatabaseFixture : IAsyncLifetime
             Id = OidcAccessId,
             Name = OidcService,
             Profile = AccessServiceProfiles.Active,
-            RoleProvider = oidcRoleProvider
+            RoleProviders = [oidcRoleProvider]
         };
         var ipRestrictionAccessService = new AccessService
         {
@@ -160,7 +160,7 @@ public class DatabaseFixture : IAsyncLifetime
             Id = IpRestrictionAccessId,
             Name = IpRestrictionService,
             Profile = AccessServiceProfiles.External,
-            RoleProvider = ipRestrictionRoleProvider
+            RoleProviders = [ipRestrictionRoleProvider]
         };
         var appointmentAccessService = new AccessService
         {
@@ -168,7 +168,7 @@ public class DatabaseFixture : IAsyncLifetime
             Id = AppointmentAccessId,
             Name = AppointmentService,
             Profile = AccessServiceProfiles.Active,
-            RoleProvider = appointmentRoleProvider
+            RoleProviders = [appointmentRoleProvider]
         };
         DbContext.AccessServices.AddRange(clickthroughAccessService, oidcAccessService, ipRestrictionAccessService,
             appointmentAccessService);
@@ -178,34 +178,34 @@ public class DatabaseFixture : IAsyncLifetime
             Customer = Customer,
             Id = ClickthroughRoleUri,
             Name = "clickthrough-role",
-            AccessServiceId = clickthroughAccessService.Id
+            RoleProviderId = clickthroughRoleProvider.Id
         }, new Role
         {
             Customer = Customer,
             Id = OidcRoleUri,
             Name = "oid-role",
-            AccessServiceId = oidcAccessService.Id
+            RoleProviderId = oidcRoleProvider.Id
         }, new Role
         {
             Customer = Customer,
             Id = IpRestrictionRoleUri,
             Name = "ip-role",
-            AccessServiceId = ipRestrictionAccessService.Id
+            RoleProviderId = ipRestrictionRoleProvider.Id
         }, new Role
         {
             Customer = Customer,
             Id = AppointmentRoleUri,
             Name = "appointment-role",
-            AccessServiceId = appointmentAccessService.Id
+            RoleProviderId = appointmentRoleProvider.Id
         });
         ClickthroughAccessId = clickthroughAccessService.Id;
-        ClickthroughRoleProviderId = clickthroughAccessService.RoleProviderId!.Value;
+        ClickthroughRoleProviderId = clickthroughRoleProvider.Id;
         OidcAccessId = oidcAccessService.Id;
-        OidcRoleProviderId = oidcAccessService.RoleProviderId!.Value;
+        OidcRoleProviderId = oidcRoleProvider.Id;
         IpRestrictionAccessId = ipRestrictionAccessService.Id;
-        IpRestrictionRoleProviderId = ipRestrictionAccessService.RoleProviderId!.Value;
+        IpRestrictionRoleProviderId = ipRestrictionRoleProvider.Id;
         AppointmentAccessId = appointmentAccessService.Id;
-        AppointmentRoleProviderId = appointmentAccessService.RoleProviderId!.Value;
+        AppointmentRoleProviderId = appointmentRoleProvider.Id;
 
         DbContext.CustomerCookieDomains.Add(new CustomerCookieDomain
         {

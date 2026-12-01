@@ -92,7 +92,13 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
         IEnumerable<AccessService> customerServices)
     {
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
-        var roleServices = customerRoles.ToDictionary(r => r.Id, r => r.AccessServiceId);
+        // shortcut: assumes each provider is offered by one service, Step 2 of access-combination picks by provider set
+        var providerServices = customerServices
+            .SelectMany(s => s.RoleProviders.Select(p => (ProviderId: p.Id, ServiceId: s.Id)))
+            .ToLookup(x => x.ProviderId, x => x.ServiceId);
+        var roleServices = customerRoles
+            .Where(r => providerServices.Contains(r.RoleProviderId))
+            .ToDictionary(r => r.Id, r => providerServices[r.RoleProviderId].First());
         
         // NOTE - this assumes that all External services are IP based
         var externalIds = customerServices

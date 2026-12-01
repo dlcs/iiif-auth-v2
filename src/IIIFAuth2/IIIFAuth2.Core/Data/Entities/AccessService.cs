@@ -9,7 +9,6 @@ public class AccessService : IHaveCustomer
 {
     public Guid Id { get; set; }
     public int Customer { get; set; } 
-    public Guid? RoleProviderId { get; set; }
 
     public string Name { get; set; } = null!;
     
@@ -53,5 +52,8 @@ public class AccessService : IHaveCustomer
     /// </summary>
     public LanguageMap? AccessTokenErrorNote { get; set; }
     
-    public RoleProvider? RoleProvider { get; set; }
+    /// <summary>
+    /// The role-providers offered by this access service. More than 1 interactive provider renders a choice page
+    /// </summary>
+    public List<RoleProvider> RoleProviders { get; set; } = new();
 }

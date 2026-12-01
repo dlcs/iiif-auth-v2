@@ -35,7 +35,7 @@ public class ClickThroughProviderHandler
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<ClickthroughConfiguration>();
-        return roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviderId!.Value, requestOrigin,
+        return roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviders.Single().Id, requestOrigin,
             configuration,
             () => GetRolesToBeGranted(customerId, accessService), cancellationToken);
     }
@@ -43,8 +43,9 @@ public class ClickThroughProviderHandler
     private async Task<IReadOnlyCollection<string>> GetRolesToBeGranted(int customerId, AccessService accessService)
     {
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
+        var providerIds = accessService.RoleProviders.Select(p => p.Id).ToHashSet();
         var roles = customerRoles
-            .Where(r => r.AccessServiceId == accessService.Id)
+            .Where(r => providerIds.Contains(r.RoleProviderId))
             .Select(r => r.Id)
             .ToList();
 

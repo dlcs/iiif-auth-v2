@@ -69,7 +69,7 @@ public class CustomerCreatedMessageHandlerTests
         // Assert
         var accessService = await dbContext.AccessServices
             .AsNoTracking()
-            .Include(a => a.RoleProvider)
+            .Include(a => a.RoleProviders)
             .SingleAsync(a => a.Customer == customerId && a.Name == "clickthrough");
         accessService.Profile.Should().Be("active");
         accessService.Label.Should().BeEquivalentTo(new LanguageMap("en", "Confirm access"));
@@ -82,14 +82,14 @@ public class CustomerCreatedMessageHandlerTests
         accessService.AccessTokenErrorNote.Should().BeEquivalentTo(new LanguageMap("en",
             "<span>Something went wrong confirming access. Please refresh the page and try again.</span>"));
 
-        var roleProvider = accessService.RoleProvider!;
+        var roleProvider = accessService.RoleProviders.Should().ContainSingle().Subject;
         roleProvider.Customer.Should().Be(customerId);
         roleProvider.Configuration.Should().ContainSingle()
             .Which.Key.Should().Be(RoleProviderConfiguration.DefaultKey);
         roleProvider.Configuration.GetConfiguration("any-host").Should().BeOfType<ClickthroughConfiguration>()
             .Which.Config.Should().Be(RoleProviderType.Clickthrough);
 
-        var role = await dbContext.Roles.AsNoTracking().SingleAsync(r => r.AccessServiceId == accessService.Id);
+        var role = await dbContext.Roles.AsNoTracking().SingleAsync(r => r.RoleProviderId == accessService.RoleProviders[0].Id);
         role.Id.Should().Be($"https://api.dlcs.io/customers/{customerId}/roles/clickthrough");
         role.Name.Should().Be("clickthrough");
     }
@@ -107,7 +107,7 @@ public class CustomerCreatedMessageHandlerTests
         // Assert
         var accessService = await dbContext.AccessServices
             .AsNoTracking()
-            .Include(a => a.RoleProvider)
+            .Include(a => a.RoleProviders)
             .SingleAsync(a => a.Customer == customerId && a.Name == "appointment");
         accessService.Profile.Should().Be("active");
         accessService.Label.Should().BeEquivalentTo(new LanguageMap("en", "Appointment key"));
@@ -117,13 +117,13 @@ public class CustomerCreatedMessageHandlerTests
         accessService.ConfirmLabel.Should().BeEquivalentTo(new LanguageMap("en", "Enter key"));
         accessService.LogoutLabel.Should().BeEquivalentTo(new LanguageMap("en", "End appointment session"));
 
-        var configuration = accessService.RoleProvider!.Configuration.GetConfiguration("any-host")
+        var configuration = accessService.RoleProviders.Should().ContainSingle().Subject.Configuration.GetConfiguration("any-host")
             .Should().BeOfType<AppointmentConfiguration>().Subject;
         configuration.Config.Should().Be(RoleProviderType.Appointment);
         configuration.GestureTitle.Should().Be("Use your appointment key");
         configuration.GestureMessage.Should().Be("Enter the key from your appointment confirmation");
 
-        var role = await dbContext.Roles.AsNoTracking().SingleAsync(r => r.AccessServiceId == accessService.Id);
+        var role = await dbContext.Roles.AsNoTracking().SingleAsync(r => r.RoleProviderId == accessService.RoleProviders[0].Id);
         role.Id.Should().Be($"https://api.dlcs.io/customers/{customerId}/roles/appointment:token-based");
         role.Name.Should().Be("appointment:token-based");
         role.Customer.Should().Be(customerId);

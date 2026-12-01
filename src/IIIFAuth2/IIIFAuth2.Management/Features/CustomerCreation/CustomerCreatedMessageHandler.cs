@@ -96,14 +96,14 @@ public class CustomerCreatedMessageHandler(
 
         accessService.Id = Guid.NewGuid();
         accessService.Customer = customerId;
-        accessService.RoleProviderId = roleProvider.Id;
+        accessService.RoleProviders.Add(roleProvider);
         accessService.Profile = AccessServiceProfiles.Active;
 
         var role = new Role
         {
             Id = $"{RoleRoot}/customers/{customerId}/roles/{roleName}",
             Customer = customerId,
-            AccessServiceId = accessService.Id,
+            RoleProviderId = roleProvider.Id,
             Name = roleName,
         };
 

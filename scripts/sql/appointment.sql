@@ -15,16 +15,23 @@ WITH
     ),
     -- an 'active' access service
     insert_access_service AS (
-        INSERT INTO access_services (id, customer, role_provider_id, name, profile, label, heading, note, confirm_label, access_token_error_heading, access_token_error_note, logout_label)
-            SELECT access_service_id.id, 7, role_provider_id.id, 'appointment', 'active', '{"en":["Appointment key"]}', '{"en":["Viewing by appointment"]}', '{"en":["Enter the key from your appointment confirmation."]}', '{"en":["Enter key"]}', null, null, '{"en":["End appointment session"]}'
+        INSERT INTO access_services (id, customer, name, profile, label, heading, note, confirm_label, access_token_error_heading, access_token_error_note, logout_label)
+            SELECT access_service_id.id, 7, 'appointment', 'active', '{"en":["Appointment key"]}', '{"en":["Viewing by appointment"]}', '{"en":["Enter the key from your appointment confirmation."]}', '{"en":["Enter key"]}', null, null, '{"en":["End appointment session"]}'
+            FROM access_service_id
+            RETURNING *
+    ),
+    -- which offers the role provider
+    insert_access_service_role_provider AS (
+        INSERT INTO access_service_role_providers (access_service_id, role_provider_id)
+            SELECT access_service_id.id, role_provider_id.id
             FROM role_provider_id, access_service_id
             RETURNING *
     ),
     -- a role
     insert_role AS (
-        INSERT INTO roles (id, customer, access_service_id, name)
+        INSERT INTO roles (id, customer, role_provider_id, name)
             SELECT 'https://api.dlcs.io/customers/7/roles/appointment:token-based', 7, id, 'appointment:token-based'
-            FROM access_service_id
+            FROM role_provider_id
             RETURNING *
     )
 -- and finally a sample appointment, with a wide time window

@@ -128,12 +128,12 @@ public class RoleProviderService
 
     private IProviderConfiguration? GetProviderConfigurationForHost(AccessService accessService)
     {
-        var roleProvider = accessService.RoleProvider;
-        if (roleProvider == null)
+        // shortcut: only single-provider services are supported, multi-provider choice page to follow
+        if (accessService.RoleProviders is not [var roleProvider])
         {
             logger.LogWarning(
-                "AccessService '{AccessServiceId}' ({CustomerId}:{AccessServiceName}) has no RoleProvider",
-                accessService.Id, accessService.Customer, accessService.Name);
+                "AccessService '{AccessServiceId}' ({CustomerId}:{AccessServiceName}) has {Count} RoleProviders, expected 1",
+                accessService.Id, accessService.Customer, accessService.Name, accessService.RoleProviders.Count);
             return null;
         }
         

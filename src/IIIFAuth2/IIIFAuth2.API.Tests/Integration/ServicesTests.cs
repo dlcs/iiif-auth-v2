@@ -86,12 +86,22 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task GetServicesDescription_Returns404_IfRoleFound_ButAccessServiceNotFound()
+    public async Task GetServicesDescription_Returns404_IfRoleFound_ButNoAccessServiceOffersProvider()
     {
         // Arrange
+        var roleProvider = new RoleProvider
+        {
+            Id = Guid.NewGuid(), Customer = DatabaseFixture.Customer,
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
+                    { Config = RoleProviderType.Clickthrough }
+            }
+        };
+        await dbContext.RoleProviders.AddAsync(roleProvider);
         await dbContext.Roles.AddAsync(new Role
         {
-            AccessServiceId = Guid.NewGuid(), Customer = DatabaseFixture.Customer, Id = "no-access-service",
+            RoleProviderId = roleProvider.Id, Customer = DatabaseFixture.Customer, Id = "no-access-service",
             Name = "test"
         });
         await dbContext.SaveChangesAsync();
@@ -499,13 +509,13 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         var accessService = new AccessService
         {
             Id = Guid.NewGuid(), Customer = customer, Name = "on-site", Profile = AccessServiceProfiles.External,
-            Label = label, RoleProvider = roleProvider, AccessTokenErrorHeading = errorHeading,
+            Label = label, RoleProviders = [roleProvider], AccessTokenErrorHeading = errorHeading,
             AccessTokenErrorNote = errorNote
         };
         await dbContext.AccessServices.AddAsync(accessService);
         await dbContext.Roles.AddAsync(new Role
         {
-            Id = role, Customer = customer, Name = "ip-role", AccessServiceId = accessService.Id
+            Id = role, Customer = customer, Name = "ip-role", RoleProviderId = roleProvider.Id
         });
         await dbContext.SaveChangesAsync();
     }
