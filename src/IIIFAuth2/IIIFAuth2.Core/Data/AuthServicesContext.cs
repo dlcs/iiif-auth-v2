@@ -70,7 +70,7 @@ public class AuthServicesContext : DbContext
                 .WithMany(rp => rp.AccessServices)
                 .UsingEntity<AccessServiceRoleProvider>(
                     r => r.HasOne<RoleProvider>().WithMany().HasForeignKey(j => j.RoleProviderId),
-                    l => l.HasOne<AccessService>().WithMany().HasForeignKey(j => j.AccessServiceId),
+                    l => l.HasOne<AccessService>().WithMany(s => s.RoleProviderLinks).HasForeignKey(j => j.AccessServiceId),
                     j => j.HasKey(x => new { x.AccessServiceId, x.RoleProviderId }));
 
             builder
@@ -78,6 +78,7 @@ public class AuthServicesContext : DbContext
                 .IsUnique();
         });
         modelBuilder.Entity<AccessService>().Navigation(s => s.RoleProviders).AutoInclude();
+        modelBuilder.Entity<AccessService>().Navigation(s => s.RoleProviderLinks).AutoInclude();
 
         modelBuilder
             .Entity<RoleProvider>()

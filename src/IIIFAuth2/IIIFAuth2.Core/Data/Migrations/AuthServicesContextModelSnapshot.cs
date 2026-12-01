@@ -91,6 +91,14 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("role_provider_id");
 
+                    b.Property<string>("Label")
+                        .HasColumnType("text")
+                        .HasColumnName("label");
+
+                    b.Property<int?>("Ordinal")
+                        .HasColumnType("integer")
+                        .HasColumnName("ordinal");
+
                     b.HasKey("AccessServiceId", "RoleProviderId")
                         .HasName("pk_access_service_role_providers");
 
@@ -381,7 +389,7 @@ namespace IIIFAuth2.Core.Data.Migrations
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessServiceRoleProvider", b =>
                 {
                     b.HasOne("IIIFAuth2.Core.Data.Entities.AccessService", null)
-                        .WithMany()
+                        .WithMany("RoleProviderLinks")
                         .HasForeignKey("AccessServiceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
@@ -436,6 +444,11 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.Navigation("Appointment");
 
                     b.Navigation("SessionUser");
+                });
+
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessService", b =>
+                {
+                    b.Navigation("RoleProviderLinks");
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.SessionUser", b =>

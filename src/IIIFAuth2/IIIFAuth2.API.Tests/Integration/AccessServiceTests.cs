@@ -5,6 +5,8 @@ using AngleSharp.Html.Parser;
 using FakeItEasy;
 using IIIF.Auth.V2;
 using IIIF.Serialisation;
+using IIIF.Presentation.V3.Strings;
+using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Oidc;
 using IIIFAuth2.API.Models.Domain;
@@ -393,6 +395,46 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
             query["origin"].ToString().Should().Be(origin);
         }
+    }
+
+    [Fact]
+    public async Task AccessService_MultipleProviders_UsesLinkLabelAndOrdinal()
+    {
+        // Arrange - customer specific to this test as customer records are cached
+        const int customer = 9403;
+        RoleProvider Provider(string name, IProviderConfiguration configuration) => new()
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = name,
+            Configuration = new RoleProviderConfiguration { [RoleProviderConfiguration.DefaultKey] = configuration }
+        };
+        var entra = Provider("entra",
+            new OidcConfiguration { Config = RoleProviderType.Oidc, GestureTitle = "Entra gesture title" });
+        var okta = Provider("okta", new OidcConfiguration { Config = RoleProviderType.Oidc });
+        var appointment = Provider("appointment", new AppointmentConfiguration { Config = RoleProviderType.Appointment });
+        await dbContext.RoleProviders.AddRangeAsync(entra, okta, appointment);
+        await dbContext.AccessServices.AddAsync(new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "sign-in", Profile = AccessServiceProfiles.Active,
+            RoleProviderLinks =
+            [
+                new AccessServiceRoleProvider { RoleProviderId = entra.Id, Ordinal = 2 },
+                new AccessServiceRoleProvider { RoleProviderId = okta.Id },
+                new AccessServiceRoleProvider
+                {
+                    RoleProviderId = appointment.Id, Ordinal = 1, Label = new LanguageMap("en", "Use your booking key")
+                },
+            ]
+        });
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/{customer}/sign-in?origin=http://whatever.here");
+
+        // Assert - ordered by ordinal, unset last. Label from link, else gestureTitle, else default
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelectorAll("a").Select(a => a.TextContent).Should()
+            .Equal("Use your booking key", "Entra gesture title", RoleProviderService.DefaultSignInLabel);
     }
 
     [Fact]

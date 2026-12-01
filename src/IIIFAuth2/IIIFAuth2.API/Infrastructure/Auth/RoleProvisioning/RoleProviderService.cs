@@ -170,22 +170,29 @@ public class RoleProviderService
     }
 
     /// <summary>
-    /// Offer a link per interactive provider. Only Oidc and Appointment providers are combined in one service, others
-    /// are logged and skipped
+    /// Offer a link per interactive provider, labelled and ordered by the access service's link to the provider. Only
+    /// Oidc and Appointment providers are combined in one service, others are logged and skipped
     /// </summary>
     private HandleRoleProvisionResponse GetProviderChoice(AccessService accessService,
         List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers, Uri requestOrigin)
     {
         var servicePath = urlPathProvider.GetAccessServicePath(accessService).ToString();
+        var links = accessService.RoleProviderLinks.ToDictionary(l => l.RoleProviderId);
         var options = new List<ProviderChoiceOption>();
-        foreach (var (roleProvider, configuration) in providers)
+        foreach (var (roleProvider, configuration) in providers
+                     .OrderBy(p => links.GetValueOrDefault(p.RoleProvider.Id)?.Ordinal ?? int.MaxValue)
+                     .ThenBy(p => p.RoleProvider.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var label = configuration switch
+            var defaultLabel = configuration switch
             {
                 OidcConfiguration oidc => oidc.GestureTitle ?? DefaultSignInLabel,
                 AppointmentConfiguration appointment => appointment.GestureTitle ?? DefaultAppointmentLabel,
                 _ => null
             };
+            var label = defaultLabel == null
+                ? null
+                : links.GetValueOrDefault(roleProvider.Id)?.Label?.Values.FirstOrDefault()?.FirstOrDefault() ??
+                  defaultLabel;
             if (label == null)
             {
                 logger.LogWarning("AccessService '{AccessServiceId}' offers non-interactive {ProviderType} provider {RoleProviderId} with others",

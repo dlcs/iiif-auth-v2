@@ -56,4 +56,9 @@ public class AccessService : IHaveCustomer
     /// The role-providers offered by this access service. More than 1 interactive provider renders a choice page
     /// </summary>
     public List<RoleProvider> RoleProviders { get; set; } = new();
+
+    /// <summary>
+    /// How each of <see cref="RoleProviders"/> is presented by this access service
+    /// </summary>
+    public List<AccessServiceRoleProvider> RoleProviderLinks { get; set; } = new();
 }
