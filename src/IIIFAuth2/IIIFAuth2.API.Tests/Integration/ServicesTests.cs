@@ -486,6 +486,106 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         tokenService.ErrorNote["en"].Should().ContainSingle(s => s == "Configured note");
     }
 
+    [Theory]
+    [InlineData(9311, "entra,appt", new[] { "all" })]
+    [InlineData(9312, "entra%2Bappt", new[] { "all" })]
+    [InlineData(9313, "entra", new[] { "entra" })]
+    [InlineData(9314, "appt", new[] { "appt" })]
+    public async Task GetServicesDescription_InteractiveRoles_UseServiceMatchingProviders(int customer, string roles,
+        string[] expected)
+    {
+        // services: entra {entra}, appt {appt}, all {entra, appt}. Customer per case as records are cached
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]), ("all", ["entra", "appt"]));
+
+        var ids = await GetServiceIds(customer, roles);
+
+        ids.Should().Equal(expected.Select(e => ServiceId(customer, e)));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_InteractiveRoles_UseSmallestService_IfNoExactMatch()
+    {
+        const int customer = 9302;
+        await AddProviderSet(customer, ("everything", ["entra", "appt", "okta"]), ("all", ["entra", "appt"]));
+
+        var ids = await GetServiceIds(customer, "appt");
+
+        ids.Should().Equal(ServiceId(customer, "all"));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_InteractiveRoles_UseIndividualServices_IfNoServiceOffersAll()
+    {
+        const int customer = 9303;
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]));
+
+        var ids = await GetServiceIds(customer, "entra,appt");
+
+        ids.Should().BeEquivalentTo([ServiceId(customer, "entra"), ServiceId(customer, "appt")]);
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_OrdersExternalThenInteractiveThenClickthrough()
+    {
+        const int customer = 9304;
+        await AddProviderSet(customer, ("click1", ["click1"]), ("click2", ["click2"]), ("all", ["entra", "appt"]),
+            ("on-site", ["ip:room"]));
+
+        var ids = await GetServiceIds(customer, "click1,entra,click2,appt,ip:room");
+
+        ids.Should().Equal(ServiceId(customer, "on-site"), ServiceId(customer, "all"), ServiceId(customer, "click1"),
+            ServiceId(customer, "click2"));
+    }
+
+    private static string ServiceId(int customer, string name) => $"http://localhost/auth/v2/access/{customer}/{name}";
+
+    private async Task<List<string>> GetServiceIds(int customer, string roles)
+    {
+        var path = $"services/{customer}/2/asset?roles=" + string.Join(",", roles.Split(',').Select(e =>
+            string.Join("%2B", e.Split("%2B").Select(r => $"http://dlcs.test/{customer}/{r}"))));
+        var response = await httpClient.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var probeService = (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeService2>();
+        return probeService.Service!.Cast<AuthAccessService2>().Select(s => s.Id!).ToList();
+    }
+
+    /// <summary>
+    /// Add a provider + role per distinct provider name (type from name: entra/okta Oidc, appt Appointment, click*
+    /// Clickthrough, ip:* IpRestriction), and an access service per (name, providers)
+    /// </summary>
+    private async Task AddProviderSet(int customer, params (string Name, string[] Providers)[] services)
+    {
+        var providers = services.SelectMany(s => s.Providers).Distinct().ToDictionary(n => n, n =>
+        {
+            IProviderConfiguration config = n switch
+            {
+                "appt" => new AppointmentConfiguration { Config = RoleProviderType.Appointment },
+                _ when n.StartsWith("click") => new ClickthroughConfiguration { Config = RoleProviderType.Clickthrough },
+                _ when n.StartsWith("ip:") => new IpRestrictionConfiguration
+                    { Config = RoleProviderType.IpRestriction, Ranges = ["10.0.0.0/24"] },
+                _ => new OidcConfiguration { Config = RoleProviderType.Oidc },
+            };
+            return new RoleProvider
+            {
+                Id = Guid.NewGuid(), Customer = customer,
+                Configuration = new RoleProviderConfiguration { [RoleProviderConfiguration.DefaultKey] = config }
+            };
+        });
+        await dbContext.RoleProviders.AddRangeAsync(providers.Values);
+        await dbContext.Roles.AddRangeAsync(providers.Select(p => new Role
+            { Id = $"http://dlcs.test/{customer}/{p.Key}", Customer = customer, Name = p.Key, RoleProviderId = p.Value.Id }));
+        await dbContext.AccessServices.AddRangeAsync(services.Select(s => new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = s.Name,
+            Profile = s.Providers.All(n => n.StartsWith("ip:"))
+                ? AccessServiceProfiles.External
+                : AccessServiceProfiles.Active,
+            RoleProviders = s.Providers.Select(n => providers[n]).ToList()
+        }));
+        await dbContext.SaveChangesAsync();
+        dbContext.ChangeTracker.Clear();
+    }
+
     private static HttpClient CreateGenericLocationWordingClient(string connectionString)
         => new AuthWebApplicationFactory()
             .WithConnectionString(connectionString)

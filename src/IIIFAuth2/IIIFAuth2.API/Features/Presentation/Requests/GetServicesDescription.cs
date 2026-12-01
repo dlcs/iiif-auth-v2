@@ -52,24 +52,10 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
         var customerId = request.DeliverableId.Customer;
         var customerServices =
             (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService)).ToList();
-        var rolesAccessServiceIds = await GetAccessServiceIdsForRoles(request, customerId, customerServices);
-        
-        if (rolesAccessServiceIds.IsNullOrEmpty()) return IIIFResourceResponse.NotFound("Requested roles not found");
-        
-        var accessServices = GetAccessServices(customerServices, rolesAccessServiceIds);
-        
-        if (accessServices.IsNullOrEmpty())
-        {
-            logger.LogError("Access services not found, roles {Roles}", request.Roles);
-            return IIIFResourceResponse.NotFound("Request access service(s) not found");
-        }
+        var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
 
-        if (accessServices.Count < rolesAccessServiceIds.Count)
-        {
-            var missing = rolesAccessServiceIds.Except(accessServices.Select(a => a.Id));
-            logger.LogWarning("Access services found in Roles table but record not found, ids: {AccessServiceId}",
-                missing);
-        }
+        var accessServices = GetAccessServices(request.Roles, customerRoles, customerServices);
+        if (accessServices.Count == 0) return IIIFResourceResponse.NotFound("Requested roles not found");
 
         try
         {
@@ -83,49 +69,87 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             return IIIFResourceResponse.Failure("Error building IIIF services description");
         }
     }
-    
-    /// <summary>
-    /// Get access services for the requested roles. An external (IP role) service is only included for entries made
-    /// entirely of IP roles: in an entry with other roles the user must also act, and the probe explains location
-    /// </summary>
-    private async Task<ICollection<Guid>> GetAccessServiceIdsForRoles(GetServicesDescription request, int customerId,
-        IEnumerable<AccessService> customerServices)
-    {
-        var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
-        // shortcut: assumes each provider is offered by one service, Step 2 of access-combination picks by provider set
-        var providerServices = customerServices
-            .SelectMany(s => s.RoleProviders.Select(p => (ProviderId: p.Id, ServiceId: s.Id)))
-            .ToLookup(x => x.ProviderId, x => x.ServiceId);
-        var roleServices = customerRoles
-            .Where(r => providerServices.Contains(r.RoleProviderId))
-            .ToDictionary(r => r.Id, r => providerServices[r.RoleProviderId].First());
-        
-        // NOTE - this assumes that all External services are IP based
-        var externalIds = customerServices
-            .Where(s => s.Profile == AccessServiceProfiles.External)
-            .Select(s => s.Id)
-            .ToHashSet();
 
-        var ids = new HashSet<Guid>();
-        foreach (var entry in request.Roles)
+    /// <summary>
+    /// Get access services for the requested role entries, ordered external, interactive then clickthrough (some
+    /// clients only use the first 'active' service):
+    ///  * external - one per IpRestriction provider, only for entries made entirely of IP roles. In a mixed entry
+    ///    location alone doesn't grant access, so the probe explains location instead
+    ///  * interactive (Oidc + Appointment) - one service, whose providers match exactly, else the smallest that
+    ///    contains them all
+    ///  * clickthrough - one per provider, as each has its own terms
+    /// </summary>
+    private List<AccessService> GetAccessServices(IReadOnlyList<RoleEntry> entries, IEnumerable<Role> customerRoles,
+        List<AccessService> customerServices)
+    {
+        var roleProviderIds = customerRoles.ToDictionary(r => r.Id, r => r.RoleProviderId);
+        // providers offered by no service are irrelevant here, so types come from the services' providers
+        var providerTypes = customerServices
+            .SelectMany(s => s.RoleProviders)
+            .DistinctBy(p => p.Id)
+            .ToDictionary(p => p.Id,
+                p => p.Configuration.GetConfigurationOrDefault(RoleProviderConfiguration.DefaultKey)?.Config);
+
+        var ipProviders = new List<Guid>();
+        var interactiveProviders = new List<Guid>();
+        var clickthroughProviders = new List<Guid>();
+        foreach (var entry in entries)
         {
-            var entryIds = entry.Roles.Where(roleServices.ContainsKey).Select(r => roleServices[r]).ToList();
-            var ipOnly = entryIds.Count == entry.Roles.Count && entryIds.All(externalIds.Contains);
-            // in a mixed entry the location alone doesn't grant access, so don't advertise the external service
-            ids.UnionWith(ipOnly ? entryIds : entryIds.Where(id => !externalIds.Contains(id)));
+            var providers = entry.Roles
+                .Where(roleProviderIds.ContainsKey)
+                .Select(r => roleProviderIds[r])
+                .Where(providerTypes.ContainsKey)
+                .ToList();
+            var ipOnly = providers.Count == entry.Roles.Count &&
+                         providers.All(p => providerTypes[p] == RoleProviderType.IpRestriction);
+
+            foreach (var provider in providers)
+            {
+                switch (providerTypes[provider])
+                {
+                    case RoleProviderType.IpRestriction when ipOnly:
+                        ipProviders.Add(provider);
+                        break;
+                    case RoleProviderType.Oidc or RoleProviderType.Appointment:
+                        interactiveProviders.Add(provider);
+                        break;
+                    case RoleProviderType.Clickthrough:
+                        clickthroughProviders.Add(provider);
+                        break;
+                }
+            }
         }
 
-        return ids;
+        var services = ipProviders.Distinct().Select(p => FindService(customerServices, [p])).ToList();
+        services.AddRange(FindInteractiveServices(customerServices, interactiveProviders.Distinct().ToList()));
+        services.AddRange(clickthroughProviders.Distinct().Select(p => FindService(customerServices, [p])));
+
+        return services.OfType<AccessService>().DistinctBy(s => s.Id).ToList();
     }
 
-    private static List<AccessService> GetAccessServices(IEnumerable<AccessService> customerServices,
-        ICollection<Guid> accessServiceIds)
+    private IEnumerable<AccessService?> FindInteractiveServices(List<AccessService> customerServices,
+        List<Guid> providers)
     {
-        // external services are output first as some clients only use the first service
-        var accessServices = customerServices
-            .Where(s => accessServiceIds.Contains(s.Id))
-            .OrderByDescending(s => s.Profile == AccessServiceProfiles.External)
-            .ToList();
-        return accessServices;
+        if (providers.Count == 0) return [];
+
+        var service = FindService(customerServices, providers);
+        if (service != null) return [service];
+
+        // misconfigured, the customer should have a service offering all interactive providers
+        logger.LogError(
+            "Customer {CustomerId} has no access service offering role providers {RoleProviderIds}, using individual services",
+            customerServices.FirstOrDefault()?.Customer, providers);
+        return providers.Select(p => FindService(customerServices, [p]));
     }
+
+    /// <summary>
+    /// Find the service whose providers exactly match <paramref name="providers"/>, else the smallest service that
+    /// contains them all (tie broken by name), else null
+    /// </summary>
+    private static AccessService? FindService(List<AccessService> customerServices, IReadOnlyCollection<Guid> providers)
+        => customerServices
+            .Where(s => providers.All(p => s.RoleProviders.Any(rp => rp.Id == p)))
+            .OrderBy(s => s.RoleProviders.Count)
+            .ThenBy(s => s.Name, StringComparer.Ordinal)
+            .FirstOrDefault();
 }
