@@ -124,7 +124,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         const int customer = 9401;
         var clickthrough = new RoleProvider
         {
-            Id = Guid.NewGuid(), Customer = customer,
+            Id = Guid.NewGuid(), Customer = customer, Name = "click",
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
@@ -133,7 +133,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         };
         var oidc = new RoleProvider
         {
-            Id = Guid.NewGuid(), Customer = customer,
+            Id = Guid.NewGuid(), Customer = customer, Name = "oidc",
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration { Config = RoleProviderType.Oidc }
@@ -151,7 +151,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
 
         // Act
         var response =
-            await httpClient.GetAsync($"/access/{customer}/mixed?origin=http://whatever.here&provider={clickthrough.Id}");
+            await httpClient.GetAsync($"/access/{customer}/mixed/click?origin=http://whatever.here");
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -380,18 +380,17 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
 
         var links = document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>()
             .ToDictionary(a => a.TextContent, a => a.Href);
-        var expected = new Dictionary<string, Guid>
+        var expected = new Dictionary<string, string>
         {
-            ["Test-Title"] = dbFixture.OidcRoleProviderId,
-            [DatabaseFixture.AppointmentGestureTitle] = dbFixture.AppointmentRoleProviderId,
+            ["Test-Title"] = DatabaseFixture.OidcService,
+            [DatabaseFixture.AppointmentGestureTitle] = DatabaseFixture.AppointmentService,
         };
         links.Keys.Should().BeEquivalentTo(expected.Keys);
-        foreach (var (label, providerId) in expected)
+        foreach (var (label, providerName) in expected)
         {
             var uri = new Uri(links[label]);
-            uri.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}");
+            uri.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}/{providerName}");
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
-            query["provider"].ToString().Should().Be(providerId.ToString());
             query["origin"].ToString().Should().Be(origin);
         }
     }
@@ -401,7 +400,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     {
         // Arrange
         var path =
-            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.OidcRoleProviderId}";
+            $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.OidcService}?origin={httpClient.BaseAddress}";
         var authUri = new Uri("http://sample.idp/authorize");
         A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
                 A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
@@ -421,7 +420,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     {
         // Arrange
         var path =
-            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.AppointmentRoleProviderId}";
+            $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.AppointmentService}?origin={httpClient.BaseAddress}";
 
         // Act
         var response = await httpClient.GetAsync(path);
@@ -437,8 +436,8 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     public async Task AccessService_Returns404_IfProviderNotOfferedByService()
     {
         // Arrange
-        var notOffered = $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.ClickthroughRoleProviderId}";
-        var unknown = $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={Guid.NewGuid()}";
+        var notOffered = $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.ClickthroughService}?origin={httpClient.BaseAddress}";
+        var unknown = $"/access/99/{DatabaseFixture.CombinedService}/unknown?origin={httpClient.BaseAddress}";
 
         // Act
         var notOfferedResponse = await httpClient.GetAsync(notOffered);
@@ -484,7 +483,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     {
         // Arrange
         var path =
-            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.OidcRoleProviderId}";
+            $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.OidcService}?origin={httpClient.BaseAddress}";
         string? state = null;
         A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
                 A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
@@ -508,7 +507,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         const int customer = 9402;
         RoleProvider Oidc(string clientId) => new()
         {
-            Id = Guid.NewGuid(), Customer = customer,
+            Id = Guid.NewGuid(), Customer = customer, Name = clientId,
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration

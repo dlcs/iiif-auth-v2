@@ -93,6 +93,7 @@ public class DatabaseFixture : IAsyncLifetime
         var clickthroughRoleProvider = new RoleProvider
         {
             Customer = Customer,
+            Name = ClickthroughService,
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
@@ -104,6 +105,7 @@ public class DatabaseFixture : IAsyncLifetime
         var oidcRoleProvider = new RoleProvider
         {
             Customer = Customer,
+            Name = OidcService,
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration
@@ -119,6 +121,7 @@ public class DatabaseFixture : IAsyncLifetime
         var ipRestrictionRoleProvider = new RoleProvider
         {
             Customer = Customer,
+            Name = IpRestrictionService,
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new IpRestrictionConfiguration
@@ -131,6 +134,7 @@ public class DatabaseFixture : IAsyncLifetime
         var appointmentRoleProvider = new RoleProvider
         {
             Customer = Customer,
+            Name = AppointmentService,
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new AppointmentConfiguration

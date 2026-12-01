@@ -8,8 +8,8 @@ WITH
     access_service_id AS (SELECT gen_random_uuid() AS id),
     -- create a role provider
     insert_role_provider AS (
-        INSERT INTO role_providers (id, customer, configuration)
-            SELECT id, 7, '{"default": {"config": "IpRestriction", "ranges": ["127.0.0.1/32", "::1/128", "10.0.0.0/24"], "locationPhrase": "in the Research Centre"}}'
+        INSERT INTO role_providers (id, customer, name, configuration)
+            SELECT id, 7, 'reading-room', '{"default": {"config": "IpRestriction", "ranges": ["127.0.0.1/32", "::1/128", "10.0.0.0/24"], "locationPhrase": "in the Research Centre"}}'
             FROM role_provider_id
             RETURNING *
     ),

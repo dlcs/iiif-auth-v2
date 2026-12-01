@@ -309,7 +309,7 @@ public class AppointmentRoleEvaluatorTests
     private async Task<string> AddRole(int customer, string name, RoleProviderConfiguration configuration)
     {
         var roleId = $"http://dlcs.test/{customer}/{name}";
-        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Configuration = configuration };
+        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Name = name, Configuration = configuration };
         if (configuration.Values.Any(c => c is AppointmentConfiguration)) providerId = roleProvider.Id;
         var accessService = new AccessService
         {

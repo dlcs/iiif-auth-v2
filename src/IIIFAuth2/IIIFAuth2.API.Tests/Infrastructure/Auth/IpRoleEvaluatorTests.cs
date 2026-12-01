@@ -279,7 +279,7 @@ public class IpRoleEvaluatorTests
 
     private async Task AddRole(int customer, string roleId, RoleProviderConfiguration configuration)
     {
-        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Configuration = configuration };
+        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Name = roleId.Split('/')[^1], Configuration = configuration };
         var accessService = new AccessService
         {
             Id = Guid.NewGuid(),

@@ -81,6 +81,11 @@ public class AuthServicesContext : DbContext
 
         modelBuilder
             .Entity<RoleProvider>()
+            .HasIndex(p => new { p.Customer, p.Name })
+            .IsUnique();
+
+        modelBuilder
+            .Entity<RoleProvider>()
             .Property(p => p.Configuration)
             .HasColumnType("jsonb")
             .HasConversion(

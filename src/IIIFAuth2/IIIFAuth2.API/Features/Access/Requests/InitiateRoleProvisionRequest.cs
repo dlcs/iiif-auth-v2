@@ -14,17 +14,17 @@ public class InitiateRoleProvisionRequest : IRequest<HandleRoleProvisionResponse
     public Uri Origin { get; }
 
     /// <summary>
-    /// Optional role-provider to use, if the access service offers several
+    /// Optional name of role-provider to use, if the access service offers several
     /// </summary>
-    public Guid? RoleProviderId { get; }
+    public string? RoleProviderName { get; }
 
     public InitiateRoleProvisionRequest(int customerId, string accessServiceName, Uri origin,
-        Guid? roleProviderId = null)
+        string? roleProviderName = null)
     {
         CustomerId = customerId;
         AccessServiceName = accessServiceName;
         Origin = origin;
-        RoleProviderId = roleProviderId;
+        RoleProviderName = roleProviderName;
     }
 }
 
@@ -40,7 +40,7 @@ public class InitiateRoleProvisionRequestHandler : IRequestHandler<InitiateRoleP
     public async Task<HandleRoleProvisionResponse?> Handle(InitiateRoleProvisionRequest request, CancellationToken cancellationToken)
     {
         var handled = await roleProviderService.HandleInitialRequest(request.CustomerId, request.AccessServiceName,
-            request.Origin, request.RoleProviderId, cancellationToken);
+            request.Origin, request.RoleProviderName, cancellationToken);
         return handled;
     }
 }

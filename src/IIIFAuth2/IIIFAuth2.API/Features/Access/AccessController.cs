@@ -27,10 +27,26 @@ public class AccessController : AuthBaseController
         [FromRoute] int customerId,
         [FromRoute] string accessServiceName,
         [FromQuery] Uri origin,
-        [FromQuery] Guid? provider,
         CancellationToken cancellationToken)
     {
-        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin, provider);
+        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin);
+        return RoleProvisionResponseConverter(initiate, accessServiceName, cancellationToken);
+    }
+
+    /// <summary>
+    /// Handle Client interaction with a specific role-provider of an Access Service that offers several, e.g. from
+    /// the provider choice page
+    /// </summary>
+    [HttpGet]
+    [Route("{customerId}/{accessServiceName}/{roleProviderName}")]
+    public Task<IActionResult> AccessServiceProvider(
+        [FromRoute] int customerId,
+        [FromRoute] string accessServiceName,
+        [FromRoute] string roleProviderName,
+        [FromQuery] Uri origin,
+        CancellationToken cancellationToken)
+    {
+        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin, roleProviderName);
         return RoleProvisionResponseConverter(initiate, accessServiceName, cancellationToken);
     }
 

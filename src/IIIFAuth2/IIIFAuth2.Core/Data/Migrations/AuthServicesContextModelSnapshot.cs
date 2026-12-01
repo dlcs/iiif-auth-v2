@@ -242,8 +242,17 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("customer");
 
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
                     b.HasKey("Id")
                         .HasName("pk_role_providers");
+
+                    b.HasIndex("Customer", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_role_providers_customer_name");
 
                     b.ToTable("role_providers", (string)null);
                 });

@@ -91,6 +91,7 @@ public class CustomerCreatedMessageHandler(
         {
             Id = Guid.NewGuid(),
             Customer = customerId,
+            Name = accessService.Name,
             Configuration = new RoleProviderConfiguration { [RoleProviderConfiguration.DefaultKey] = configuration }
         };
 

@@ -91,7 +91,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         // Arrange
         var roleProvider = new RoleProvider
         {
-            Id = Guid.NewGuid(), Customer = DatabaseFixture.Customer,
+            Id = Guid.NewGuid(), Customer = DatabaseFixture.Customer, Name = "no-access-service",
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
@@ -567,7 +567,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
             };
             return new RoleProvider
             {
-                Id = Guid.NewGuid(), Customer = customer,
+                Id = Guid.NewGuid(), Customer = customer, Name = n,
                 Configuration = new RoleProviderConfiguration { [RoleProviderConfiguration.DefaultKey] = config }
             };
         });
@@ -598,6 +598,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         var roleProvider = new RoleProvider
         {
             Customer = customer,
+            Name = "on-site",
             Configuration = new RoleProviderConfiguration
             {
                 [RoleProviderConfiguration.DefaultKey] = new IpRestrictionConfiguration

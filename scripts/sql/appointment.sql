@@ -8,8 +8,8 @@ WITH
     access_service_id AS (SELECT gen_random_uuid() AS id),
     -- create a role provider
     insert_role_provider AS (
-        INSERT INTO role_providers (id, customer, configuration)
-            SELECT id, 7, '{"default": {"config": "Appointment", "gestureTitle": "Use your appointment key", "gestureMessage": "Enter the key from your appointment confirmation"}}'
+        INSERT INTO role_providers (id, customer, name, configuration)
+            SELECT id, 7, 'appointment', '{"default": {"config": "Appointment", "gestureTitle": "Use your appointment key", "gestureMessage": "Enter the key from your appointment confirmation"}}'
             FROM role_provider_id
             RETURNING *
     ),
