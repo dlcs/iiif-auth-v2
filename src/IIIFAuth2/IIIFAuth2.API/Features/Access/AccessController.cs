@@ -27,9 +27,10 @@ public class AccessController : AuthBaseController
         [FromRoute] int customerId,
         [FromRoute] string accessServiceName,
         [FromQuery] Uri origin,
+        [FromQuery] Guid? provider,
         CancellationToken cancellationToken)
     {
-        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin);
+        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin, provider);
         return RoleProvisionResponseConverter(initiate, accessServiceName, cancellationToken);
     }
 
@@ -125,6 +126,11 @@ public class AccessController : AuthBaseController
             if (provisionRoleResponse.SignificantGestureRequired)
             {
                 return View("SignificantGesture", provisionRoleResponse.SignificantGestureModel);
+            }
+
+            if (provisionRoleResponse.ProviderChoiceModel != null)
+            {
+                return View("ProviderChoice", provisionRoleResponse.ProviderChoiceModel);
             }
 
             if (provisionRoleResponse.AppointmentKeyModel != null)

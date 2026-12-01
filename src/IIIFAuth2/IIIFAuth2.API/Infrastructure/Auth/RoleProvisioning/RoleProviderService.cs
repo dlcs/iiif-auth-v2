@@ -1,5 +1,7 @@
-﻿using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
+﻿using IIIFAuth2.API.Infrastructure.Auth.Models;
+using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Oidc;
+using IIIFAuth2.API.Infrastructure.Web;
 using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
@@ -12,11 +14,16 @@ namespace IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning;
 /// </summary>
 public class RoleProviderService
 {
+    public const string DefaultSignInLabel = "Sign in";
+    public const string DefaultAppointmentLabel = "Enter an appointment key";
+    public const string DefaultChoiceTitle = "Choose how to continue";
+
     private readonly AuthServicesContext dbContext;
     private readonly ClickThroughProviderHandler clickthroughRoleHandler;
     private readonly OidcRoleProviderHandler oidcRoleProviderHandler;
     private readonly AppointmentProviderHandler appointmentProviderHandler;
     private readonly IHttpContextAccessor httpContextAccessor;
+    private readonly IUrlPathProvider urlPathProvider;
     private readonly ILogger<RoleProviderService> logger;
 
     public RoleProviderService(
@@ -25,6 +32,7 @@ public class RoleProviderService
         OidcRoleProviderHandler oidcRoleProviderHandler,
         AppointmentProviderHandler appointmentProviderHandler,
         IHttpContextAccessor httpContextAccessor,
+        IUrlPathProvider urlPathProvider,
         ILogger<RoleProviderService> logger)
     {
         this.dbContext = dbContext;
@@ -32,28 +40,43 @@ public class RoleProviderService
         this.oidcRoleProviderHandler = oidcRoleProviderHandler;
         this.appointmentProviderHandler = appointmentProviderHandler;
         this.httpContextAccessor = httpContextAccessor;
+        this.urlPathProvider = urlPathProvider;
         this.logger = logger;
     }
 
     /// <summary>
     /// Handle 'initial' role-provision request, which is when a user requests the access-service for the first time.
+    /// If the access service offers several providers, and <paramref name="roleProviderId"/> isn't specified, the user
+    /// is offered a choice of providers. Returns null if access service, or specified provider, not found.
     /// </summary>
     public async Task<HandleRoleProvisionResponse?> HandleInitialRequest(int customerId, string accessServiceName,
-        Uri requestOrigin, CancellationToken cancellationToken = default)
+        Uri requestOrigin, Guid? roleProviderId = null, CancellationToken cancellationToken = default)
     {
         var accessService = await GetAccessServices(customerId, accessServiceName);
         if (accessService == null) return null;
-        
-        var providerConfiguration = GetProviderConfigurationForHost(accessService);
-        if (providerConfiguration == null) return null;
-        
+
+        var providers = GetProviderConfigurationsForHost(accessService)
+            .Where(p => roleProviderId == null || p.RoleProviderId == roleProviderId)
+            .ToList();
+
+        switch (providers.Count)
+        {
+            case 0:
+                logger.LogDebug("AccessService '{AccessServiceId}' has no RoleProvider {RoleProviderId}",
+                    accessService.Id, roleProviderId);
+                return null;
+            case > 1:
+                return GetProviderChoice(accessService, providers, requestOrigin);
+        }
+
+        var (providerId, providerConfiguration) = providers[0];
         switch (providerConfiguration.Config)
         {
             case RoleProviderType.Clickthrough:
             {
                 // By the time access-service is accessed the user has agreed to terms so we can complete request
                 var clickthroughResult = await clickthroughRoleHandler.CompleteRequest(customerId, requestOrigin,
-                    accessService, providerConfiguration, cancellationToken);
+                    accessService, providerId, providerConfiguration, cancellationToken);
                 return clickthroughResult;
             }
             case RoleProviderType.Oidc:
@@ -87,17 +110,25 @@ public class RoleProviderService
         var accessService = await GetAccessServices(customerId, accessServiceName);
         if (accessService == null) return null;
 
-        var providerConfiguration = GetProviderConfigurationForHost(accessService);
-        if (providerConfiguration == null) return null;
-        
+        // shortcut: assumes a single OIDC provider per service, the token's provider is used in Step 4
+        var oidcProviders = GetProviderConfigurationsForHost(accessService)
+            .Where(p => p.Configuration is OidcConfiguration)
+            .ToList();
+        if (oidcProviders is not [var (_, providerConfiguration)])
+        {
+            logger.LogWarning("AccessService '{AccessServiceId}' has {Count} OIDC RoleProviders, expected 1",
+                accessService.Id, oidcProviders.Count);
+            return null;
+        }
+
         var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvisionToken, authCode,
             accessService, providerConfiguration, cancellationToken);
         return result;
     }
 
     /// <summary>
-    /// Handle appointment key posted from appointment key form. Returns null if access service not found or is not an
-    /// Appointment access service
+    /// Handle appointment key posted from appointment key form. Returns null if access service not found or does not
+    /// offer an Appointment provider
     /// </summary>
     public async Task<HandleRoleProvisionResponse?> HandleAppointmentKey(int customerId, string accessServiceName,
         string? appointmentKey, Uri requestOrigin, CancellationToken cancellationToken = default)
@@ -105,8 +136,10 @@ public class RoleProviderService
         var accessService = await GetAccessServices(customerId, accessServiceName);
         if (accessService == null) return null;
 
-        var providerConfiguration = GetProviderConfigurationForHost(accessService);
-        if (providerConfiguration is not AppointmentConfiguration)
+        var providerConfiguration = GetProviderConfigurationsForHost(accessService)
+            .Select(p => p.Configuration)
+            .FirstOrDefault(c => c is AppointmentConfiguration);
+        if (providerConfiguration == null)
         {
             logger.LogDebug("Appointment key posted to non-appointment AccessService '{AccessServiceId}'",
                 accessService.Id);
@@ -126,22 +159,66 @@ public class RoleProviderService
         return accessService;
     }
 
-    private IProviderConfiguration? GetProviderConfigurationForHost(AccessService accessService)
+    /// <summary>
+    /// Offer a link per interactive provider. Only Oidc and Appointment providers are combined in one service, others
+    /// are logged and skipped
+    /// </summary>
+    private HandleRoleProvisionResponse GetProviderChoice(AccessService accessService,
+        List<(Guid RoleProviderId, IProviderConfiguration Configuration)> providers, Uri requestOrigin)
     {
-        // shortcut: only single-provider services are supported, multi-provider choice page to follow
-        if (accessService.RoleProviders is not [var roleProvider])
+        var servicePath = urlPathProvider.GetAccessServicePath(accessService).ToString();
+        var options = new List<ProviderChoiceOption>();
+        foreach (var (providerId, configuration) in providers)
+        {
+            var label = configuration switch
+            {
+                OidcConfiguration oidc => oidc.GestureTitle ?? DefaultSignInLabel,
+                AppointmentConfiguration appointment => appointment.GestureTitle ?? DefaultAppointmentLabel,
+                _ => null
+            };
+            if (label == null)
+            {
+                logger.LogWarning("AccessService '{AccessServiceId}' offers non-interactive {ProviderType} provider {RoleProviderId} with others",
+                    accessService.Id, configuration.Config, providerId);
+                continue;
+            }
+
+            var uri = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(servicePath, new Dictionary<string, string?>
+            {
+                ["origin"] = requestOrigin.ToString(), ["provider"] = providerId.ToString()
+            });
+            options.Add(new ProviderChoiceOption(label, new Uri(uri)));
+        }
+
+        var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultChoiceTitle;
+        return HandleRoleProvisionResponse.ProviderChoice(new ProviderChoiceModel(title, options));
+    }
+
+    private List<(Guid RoleProviderId, IProviderConfiguration Configuration)> GetProviderConfigurationsForHost(
+        AccessService accessService)
+    {
+        var host = httpContextAccessor.SafeHttpContext().Request.Host.Value ?? string.Empty;
+        logger.LogTrace("Getting provider configurations for host {Host}", host);
+
+        var configurations = new List<(Guid, IProviderConfiguration)>();
+        foreach (var roleProvider in accessService.RoleProviders)
+        {
+            var configuration = roleProvider.Configuration.GetConfigurationOrDefault(host);
+            if (configuration == null)
+            {
+                logger.LogWarning("RoleProvider '{RoleProviderId}' has no configuration for host {Host}",
+                    roleProvider.Id, host);
+                continue;
+            }
+            configurations.Add((roleProvider.Id, configuration));
+        }
+
+        if (configurations.Count == 0)
         {
             logger.LogWarning(
-                "AccessService '{AccessServiceId}' ({CustomerId}:{AccessServiceName}) has {Count} RoleProviders, expected 1",
-                accessService.Id, accessService.Customer, accessService.Name, accessService.RoleProviders.Count);
-            return null;
+                "AccessService '{AccessServiceId}' ({CustomerId}:{AccessServiceName}) has no RoleProvider",
+                accessService.Id, accessService.Customer, accessService.Name);
         }
-        
-        var currentRequest = httpContextAccessor.SafeHttpContext().Request;
-        var host = currentRequest.Host.Value ?? string.Empty;
-        logger.LogTrace("Getting provider configuration for host {Host}", host);
-        
-        var providerConfiguration = roleProvider.Configuration.GetConfiguration(host);
-        return providerConfiguration;
+        return configurations;
     }
 }

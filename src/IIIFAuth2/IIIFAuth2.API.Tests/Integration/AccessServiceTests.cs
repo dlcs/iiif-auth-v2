@@ -117,6 +117,51 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
     
     [Fact]
+    public async Task AccessService_Clickthrough_OnlyGrantsChosenProviderRoles_IfServiceOffersSeveral()
+    {
+        // Arrange - misconfigured service offering clickthrough with another provider. Customer specific to this
+        // test as customer records are cached
+        const int customer = 9401;
+        var clickthrough = new RoleProvider
+        {
+            Id = Guid.NewGuid(), Customer = customer,
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
+                    { Config = RoleProviderType.Clickthrough }
+            }
+        };
+        var oidc = new RoleProvider
+        {
+            Id = Guid.NewGuid(), Customer = customer,
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration { Config = RoleProviderType.Oidc }
+            }
+        };
+        await dbContext.AccessServices.AddAsync(new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "mixed", Profile = AccessServiceProfiles.Active,
+            RoleProviders = [clickthrough, oidc]
+        });
+        await dbContext.Roles.AddRangeAsync(
+            new Role { Id = "click-role", Customer = customer, Name = "click", RoleProviderId = clickthrough.Id },
+            new Role { Id = "oidc-role", Customer = customer, Name = "oidc", RoleProviderId = oidc.Id });
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response =
+            await httpClient.GetAsync($"/access/{customer}/mixed?origin=http://whatever.here&provider={clickthrough.Id}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        var tokenId = (document.QuerySelector("form>#SingleUseToken") as IHtmlInputElement)!.Value;
+        var token = await dbContext.RoleProvisionTokens.SingleAsync(t => t.Id == tokenId);
+        token.Roles.Should().Equal("click-role");
+    }
+
+    [Fact]
     public async Task AccessService_Clickthrough_CreatesSessionAndSetsCookie_IfSameHost()
     {
         // Arrange
@@ -315,6 +360,123 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
         response.Headers.Location.Should().Be(authUri);
+    }
+
+    [Fact]
+    public async Task AccessService_MultipleProviders_RendersProviderChoice()
+    {
+        // Arrange
+        var origin = httpClient.BaseAddress!.ToString();
+        var path = $"/access/99/{DatabaseFixture.CombinedService}?origin={origin}";
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.Title.Should().Be(DatabaseFixture.CombinedServiceLabel);
+        document.QuerySelector("form").Should().BeNull("no provider chosen yet");
+
+        var links = document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>()
+            .ToDictionary(a => a.TextContent, a => a.Href);
+        var expected = new Dictionary<string, Guid>
+        {
+            ["Test-Title"] = dbFixture.OidcRoleProviderId,
+            [DatabaseFixture.AppointmentGestureTitle] = dbFixture.AppointmentRoleProviderId,
+        };
+        links.Keys.Should().BeEquivalentTo(expected.Keys);
+        foreach (var (label, providerId) in expected)
+        {
+            var uri = new Uri(links[label]);
+            uri.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}");
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+            query["provider"].ToString().Should().Be(providerId.ToString());
+            query["origin"].ToString().Should().Be(origin);
+        }
+    }
+
+    [Fact]
+    public async Task AccessService_MultipleProviders_RedirectsToLoginUrl_IfOidcProviderChosen()
+    {
+        // Arrange
+        var path =
+            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.OidcRoleProviderId}";
+        var authUri = new Uri("http://sample.idp/authorize");
+        A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
+                A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
+                A<CancellationToken>._))
+            .Returns(authUri);
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location.Should().Be(authUri);
+    }
+
+    [Fact]
+    public async Task AccessService_MultipleProviders_RendersAppointmentKeyForm_IfAppointmentProviderChosen()
+    {
+        // Arrange
+        var path =
+            $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.AppointmentRoleProviderId}";
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        var form = document.QuerySelector("form") as IHtmlFormElement;
+        form!.Action.Should().EndWith($"/auth/v2/access/99/{DatabaseFixture.CombinedService}");
+    }
+
+    [Fact]
+    public async Task AccessService_Returns404_IfProviderNotOfferedByService()
+    {
+        // Arrange
+        var notOffered = $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={dbFixture.ClickthroughRoleProviderId}";
+        var unknown = $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}&provider={Guid.NewGuid()}";
+
+        // Act
+        var notOfferedResponse = await httpClient.GetAsync(notOffered);
+        var unknownResponse = await httpClient.GetAsync(unknown);
+
+        // Assert
+        notOfferedResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        unknownResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await dbContext.SessionUsers.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_MultipleProviders_CreatesSession()
+    {
+        // Arrange
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString()
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_MultipleProviders_CreatesSession);
+        var path =
+            $"/access/99/{DatabaseFixture.CombinedService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
+        A.CallTo(() =>
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                    A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var cookieId = GetCookieId(response);
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.CookieId == cookieId);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
     }
 
     [Fact]
@@ -789,6 +951,23 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         session.Origin.Should().Be(httpClient.BaseAddress!.ToString());
         var sessionAppointment = await dbContext.SessionAppointments.AsNoTracking().SingleAsync();
         sessionAppointment.SessionUserId.Should().Be(session.Id);
+        sessionAppointment.AppointmentId.Should().Be(appointment.Id);
+    }
+
+    [Fact]
+    public async Task AppointmentKey_ValidKey_MultipleProviders_CreatesSessionWithAppointment()
+    {
+        // Arrange
+        var appointment =
+            await CreateAppointment(nameof(AppointmentKey_ValidKey_MultipleProviders_CreatesSessionWithAppointment));
+
+        // Act
+        var response = await PostAppointmentKey(DatabaseFixture.CombinedService, appointment.Token);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
+        var sessionAppointment = await dbContext.SessionAppointments.AsNoTracking().SingleAsync();
         sessionAppointment.AppointmentId.Should().Be(appointment.Id);
     }
 

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using IIIF.Presentation.V3.Strings;
+using System.Diagnostics.CodeAnalysis;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
@@ -40,6 +41,10 @@ public class DatabaseFixture : IAsyncLifetime
     public const string AppointmentRoleUri = "http://dlcs.test/99/appointment:token-based";
     public const string AppointmentGestureTitle = "Use your appointment key";
     public const string AppointmentGestureMessage = "Enter the key from your appointment confirmation";
+    /// <summary>Offers both the oidc and appointment role-providers, so renders a choice page</summary>
+    public const string CombinedService = "sign-in";
+    public const string CombinedServiceLabel = "Sign in or enter an appointment key";
+    public Guid CombinedAccessId;
 
     public DatabaseFixture()
     {
@@ -78,7 +83,7 @@ public class DatabaseFixture : IAsyncLifetime
         DbContext.Database.ExecuteSqlRaw("DELETE FROM appointments;");
         DbContext.Database.ExecuteSqlRaw("DELETE FROM session_users;");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM roles WHERE role_provider_id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
-        DbContext.Database.ExecuteSqlRaw($"DELETE FROM access_services WHERE id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}');");
+        DbContext.Database.ExecuteSqlRaw($"DELETE FROM access_services WHERE id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}', '{CombinedAccessId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM role_providers WHERE id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM customer_cookie_domains WHERE customer != '{Customer}';");
     }
@@ -170,8 +175,17 @@ public class DatabaseFixture : IAsyncLifetime
             Profile = AccessServiceProfiles.Active,
             RoleProviders = [appointmentRoleProvider]
         };
+        var combinedAccessService = new AccessService
+        {
+            Customer = Customer,
+            Id = CombinedAccessId,
+            Name = CombinedService,
+            Profile = AccessServiceProfiles.Active,
+            Label = new LanguageMap("en", CombinedServiceLabel),
+            RoleProviders = [oidcRoleProvider, appointmentRoleProvider]
+        };
         DbContext.AccessServices.AddRange(clickthroughAccessService, oidcAccessService, ipRestrictionAccessService,
-            appointmentAccessService);
+            appointmentAccessService, combinedAccessService);
 
         DbContext.Roles.AddRange(new Role
         {
@@ -205,6 +219,7 @@ public class DatabaseFixture : IAsyncLifetime
         IpRestrictionAccessId = ipRestrictionAccessService.Id;
         IpRestrictionRoleProviderId = ipRestrictionRoleProvider.Id;
         AppointmentAccessId = appointmentAccessService.Id;
+        CombinedAccessId = combinedAccessService.Id;
         AppointmentRoleProviderId = appointmentRoleProvider.Id;
 
         DbContext.CustomerCookieDomains.Add(new CustomerCookieDomain

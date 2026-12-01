@@ -36,6 +36,11 @@ public class HandleRoleProvisionResponse
     /// </summary>
     public AppointmentKeyModel? AppointmentKeyModel { get; private init; }
 
+    /// <summary>
+    /// If set the user needs to choose a role provider
+    /// </summary>
+    public ProviderChoiceModel? ProviderChoiceModel { get; private init; }
+
     public static HandleRoleProvisionResponse Handled() => new() { RoleProvisionHandled = true };
 
     public static HandleRoleProvisionResponse SignificantGesture(SignificantGestureModel model) => new()
@@ -43,6 +48,9 @@ public class HandleRoleProvisionResponse
 
     public static HandleRoleProvisionResponse AppointmentKey(AppointmentKeyModel model) => new()
         { AppointmentKeyModel = model };
+
+    public static HandleRoleProvisionResponse ProviderChoice(ProviderChoiceModel model) => new()
+        { ProviderChoiceModel = model };
 
     public static HandleRoleProvisionResponse Redirect(Uri redirectUri) =>
         new() { RedirectUri = redirectUri, RequiresRedirect = true };

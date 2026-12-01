@@ -1,0 +1,18 @@
+@model IIIFAuth2.API.Infrastructure.Auth.Models.ProviderChoiceModel
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+    <title>@Model.Title</title>
+</head>
+<body>
+<h1>@Model.Title</h1>
+<ul>
+    @foreach (var option in Model.Options)
+    {
+        <li><a href="@option.Uri">@option.Label</a></li>
+    }
+</ul>
+</body>
+</html>
