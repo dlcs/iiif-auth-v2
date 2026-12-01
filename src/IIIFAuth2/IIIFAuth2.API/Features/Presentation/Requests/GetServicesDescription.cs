@@ -54,13 +54,14 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService)).ToList();
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
 
-        var accessServices = GetAccessServices(request.Roles, customerRoles, customerServices);
+        var providerNames = new Dictionary<Guid, string>();
+        var accessServices = GetAccessServices(request.Roles, customerRoles, customerServices, providerNames);
         if (accessServices.Count == 0) return IIIFResourceResponse.NotFound("Requested roles not found");
 
         try
         {
             var probeService = accessServices.ToProbeService(urlPathProvider, request.DeliverableId,
-                apiSettings.UseGenericLocationWording);
+                apiSettings.UseGenericLocationWording, providerNames);
             return IIIFResourceResponse.Success(probeService);
         }
         catch (Exception ex)
@@ -76,11 +77,12 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     ///  * external - one per IpRestriction provider, only for entries made entirely of IP roles. In a mixed entry
     ///    location alone doesn't grant access, so the probe explains location instead
     ///  * interactive (Oidc + Appointment) - one service, whose providers match exactly, else the smallest that
-    ///    contains them all
+    ///    contains them all. If that offers more than the one provider needed, its id opens that provider directly
+    ///    (added to <paramref name="providerNames"/>) so the user doesn't choose between providers that won't work
     ///  * clickthrough - one per provider, as each has its own terms
     /// </summary>
     private List<AccessService> GetAccessServices(IReadOnlyList<RoleEntry> entries, IEnumerable<Role> customerRoles,
-        List<AccessService> customerServices)
+        List<AccessService> customerServices, Dictionary<Guid, string> providerNames)
     {
         var roleProviderIds = customerRoles.ToDictionary(r => r.Id, r => r.RoleProviderId);
         // providers offered by no service are irrelevant here, so types come from the services' providers
@@ -121,7 +123,11 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
         }
 
         var services = ipProviders.Distinct().Select(p => FindService(customerServices, [p])).ToList();
-        services.AddRange(FindInteractiveServices(customerServices, interactiveProviders.Distinct().ToList()));
+        var interactive = interactiveProviders.Distinct().ToList();
+        var interactiveServices = FindInteractiveServices(customerServices, interactive).ToList();
+        if (interactive is [var single] && interactiveServices is [{ RoleProviders.Count: > 1 } superset])
+            providerNames[superset.Id] = superset.RoleProviders.Single(p => p.Id == single).Name;
+        services.AddRange(interactiveServices);
         services.AddRange(clickthroughProviders.Distinct().Select(p => FindService(customerServices, [p])));
 
         return services.OfType<AccessService>().DistinctBy(s => s.Id).ToList();

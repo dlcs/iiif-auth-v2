@@ -10,8 +10,13 @@ namespace IIIFAuth2.API.Models.Converters;
 
 public static class AccessServiceConverter
 {
+    /// <param name="providerNames">
+    /// Optional role-provider name per access service id. The service's id then opens that provider directly, rather
+    /// than the service's provider choice page
+    /// </param>
     public static AuthProbeService2 ToProbeService(this ICollection<AccessService> accessServices,
-        IUrlPathProvider pathProvider, DeliverableId deliverableId, bool useGenericLocationWording)
+        IUrlPathProvider pathProvider, DeliverableId deliverableId, bool useGenericLocationWording,
+        IReadOnlyDictionary<Guid, string>? providerNames = null)
     {
         var probeService = new AuthProbeService2
         {
@@ -22,6 +27,8 @@ public static class AccessServiceConverter
         foreach (var accessService in accessServices)
         {
             var svc = accessService.ToIIIFModel(pathProvider, useGenericLocationWording);
+            if (providerNames?.TryGetValue(accessService.Id, out var providerName) == true)
+                svc.Id = $"{svc.Id}/{Uri.EscapeDataString(providerName)}";
             probeService.Service.Add(svc);
         }
 

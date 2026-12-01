@@ -508,9 +508,26 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
         const int customer = 9302;
         await AddProviderSet(customer, ("everything", ["entra", "appt", "okta"]), ("all", ["entra", "appt"]));
 
-        var ids = await GetServiceIds(customer, "appt");
+        var ids = await GetServiceIds(customer, "entra,appt");
 
         ids.Should().Equal(ServiceId(customer, "all"));
+    }
+
+    [Theory]
+    [InlineData(9305, "entra", "all/entra")]
+    [InlineData(9306, "appt", "all/appt")]
+    [InlineData(9307, "entra%2Bappt", "all")]
+    [InlineData(9308, "click,entra", "all/entra")]
+    public async Task GetServicesDescription_InteractiveRoles_OpenProviderDirectly_IfServiceOffersMoreThanNeeded(
+        int customer, string roles, string expected)
+    {
+        // Customer per case as records are cached
+        await AddProviderSet(customer, ("all", ["entra", "appt"]), ("click", ["click"]));
+
+        var ids = await GetServiceIds(customer, roles);
+
+        ids.Should().Contain(ServiceId(customer, expected))
+            .And.NotContain(id => id.StartsWith(ServiceId(customer, "all")) && id != ServiceId(customer, expected));
     }
 
     [Fact]
