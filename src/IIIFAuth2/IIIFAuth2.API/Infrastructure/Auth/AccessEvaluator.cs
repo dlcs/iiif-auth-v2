@@ -2,6 +2,7 @@ using System.Net;
 using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.API.Models.Domain;
 using IIIFAuth2.API.Settings;
+using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
 using Microsoft.Extensions.Options;
@@ -28,6 +29,8 @@ public record AccessDecision(HttpStatusCode StatusCode, string? Heading = null, 
 public class AccessEvaluator(
     IpRoleEvaluator ipRoleEvaluator,
     AppointmentRoleEvaluator appointmentRoleEvaluator,
+    AuthServicesContext dbContext,
+    IHttpContextAccessor httpContextAccessor,
     IOptions<ApiSettings> apiOptions,
     ILogger<AccessEvaluator> logger)
 {
@@ -60,8 +63,12 @@ public class AccessEvaluator(
         var appointments = await appointmentRoleEvaluator.Evaluate(customerId, deliverableId.Space, roles,
             session, asset, cancellationToken);
 
+        // With a session, which provider grants a role decides whether the user can still get it
+        var roleProviders = session == null
+            ? []
+            : await RoleProviderLookup.GetRoleProviders(dbContext, httpContextAccessor, customerId, roles);
         var results = entries
-            .Select(e => e.Roles.Select(r => GetRoleResult(r, ip, appointments, session)).ToList())
+            .Select(e => e.Roles.Select(r => GetRoleResult(r, ip, appointments, session, roleProviders)).ToList())
             .ToList();
         if (results.Any(e => e.All(r => r.State == RoleState.Met))) return AccessDecision.Granted;
 
@@ -71,10 +78,7 @@ public class AccessEvaluator(
             var decision = session == null
                 ? GetNoSessionDecision(sessionResponse.Status,
                     achievable.Any(e => e.Any(r => appointments.AppointmentRoles.Contains(r.Role))))
-                // With a session, only an appointment role can still be achievable. Revisit if sessions accumulate
-                // roles (#10), as a missing clickthrough/oidc role would then also be achievable
-                : new AccessDecision(HttpStatusCode.Unauthorized, "Appointment required",
-                    "Enter your appointment key");
+                : GetSessionAchievableDecision(achievable, appointments, roleProviders);
             return LogDenial(deliverableId, decision, session?.Id, appointments);
         }
 
@@ -97,7 +101,8 @@ public class AccessEvaluator(
     }
 
     private static RoleResult GetRoleResult(string role, IpRoleEvaluation ip,
-        AppointmentRoleEvaluation appointments, SessionUser? session)
+        AppointmentRoleEvaluation appointments, SessionUser? session,
+        Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)> roleProviders)
     {
         if (ip.IpRoles.Contains(role))
             return ip.GrantedRoles.Contains(role)
@@ -114,8 +119,12 @@ public class AccessEvaluator(
         }
 
         if (session == null) return new RoleResult(role, RoleState.Achievable);
-        return session.Roles.Contains(role)
-            ? RoleResult.Met(role)
+        if (session.Roles.Contains(role)) return RoleResult.Met(role);
+
+        // A provider that has granted nothing to this session can still grant the role (e.g. sign in after
+        // clickthrough). One that has granted roles didn't grant this one, e.g. claims didn't map to it
+        return roleProviders.TryGetValue(role, out var provider) && !session.HasGrantFrom(provider.RoleProviderId)
+            ? new RoleResult(role, RoleState.Achievable)
             : new RoleResult(role, RoleState.Blocked, BlockReason.Forbidden);
     }
 
@@ -161,6 +170,46 @@ public class AccessEvaluator(
         };
         if (appointmentAchievable) note += ", or enter your appointment key";
         return new AccessDecision(HttpStatusCode.Unauthorized, heading, note);
+    }
+
+    /// <summary>
+    /// With a session, name what the user still needs to do for the achievable entry closest to being met
+    /// </summary>
+    private static AccessDecision GetSessionAchievableDecision(List<List<RoleResult>> achievable,
+        AppointmentRoleEvaluation appointments,
+        Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)> roleProviders)
+    {
+        var closest = achievable
+            .OrderBy(e => e.Count(r => r.State != RoleState.Met))
+            .ThenByDescending(e => e.Count(r => r.State == RoleState.Met))
+            .First();
+        var steps = closest
+            .Where(r => r.State == RoleState.Achievable)
+            .Select(r => appointments.AppointmentRoles.Contains(r.Role)
+                ? RoleProviderType.Appointment
+                : roleProviders[r.Role].Type)
+            .Distinct()
+            .OrderBy(StepOrder)
+            .ToList();
+
+        if (steps is [RoleProviderType.Appointment])
+            return new AccessDecision(HttpStatusCode.Unauthorized, "Appointment required", "Enter your appointment key");
+
+        var note = string.Join(" and ", steps.Select(t => t switch
+        {
+            RoleProviderType.Oidc => "sign in",
+            RoleProviderType.Clickthrough => "accept the terms of use",
+            _ => "enter your appointment key",
+        }));
+        return new AccessDecision(HttpStatusCode.Unauthorized, "Additional access required",
+            char.ToUpperInvariant(note[0]) + note[1..]);
+
+        static int StepOrder(RoleProviderType type) => type switch
+        {
+            RoleProviderType.Clickthrough => 0,
+            RoleProviderType.Oidc => 1,
+            _ => 2,
+        };
     }
 
     private static AccessDecision GetAppointmentDecision(AppointmentDenial denial)
