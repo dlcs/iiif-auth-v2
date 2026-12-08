@@ -68,16 +68,18 @@ public class AccessEvaluator(
             ? []
             : await RoleProviderLookup.GetRoleProviders(dbContext, httpContextAccessor, customerId, roles);
         var results = entries
-            .Select(e => e.Roles.Select(r => GetRoleResult(r, ip, appointments, session, roleProviders)).ToList())
+            .Select(e => new EntryResult(e.Roles
+                .Select(r => GetRoleResult(r, ip, appointments, session, roleProviders))
+                .ToList()))
             .ToList();
-        if (results.Any(e => e.All(r => r.State == RoleState.Met))) return AccessDecision.Granted;
+        if (results.Any(e => e.State == RoleState.Met)) return AccessDecision.Granted;
 
-        var achievable = results.Where(e => e.All(r => r.State != RoleState.Blocked)).ToList();
+        var achievable = results.Where(e => e.State == RoleState.Achievable).ToList();
         if (achievable.Count > 0)
         {
             var decision = session == null
                 ? GetNoSessionDecision(sessionResponse.Status,
-                    achievable.Any(e => e.Any(r => appointments.AppointmentRoles.Contains(r.Role))))
+                    achievable.Any(e => e.Roles.Any(r => appointments.AppointmentRoles.Contains(r.Role))))
                 : GetSessionAchievableDecision(achievable, appointments, roleProviders);
             return LogDenial(deliverableId, decision, session?.Id, appointments);
         }
@@ -132,16 +134,12 @@ public class AccessEvaluator(
     /// Wording for a 403 comes from the entry closest to being met (fewest unmet roles, then most met roles), and
     /// the highest priority reason it is blocked
     /// </summary>
-    private AccessDecision GetBlockedDecision(List<List<RoleResult>> results, IpRoleEvaluation ip)
+    private AccessDecision GetBlockedDecision(List<EntryResult> results, IpRoleEvaluation ip)
     {
-        var blocked = results
-            .Select(e => (Unmet: e.Count(r => r.State != RoleState.Met), Met: e.Count(r => r.State == RoleState.Met),
-                Reason: e.Where(r => r.State == RoleState.Blocked).MinBy(r => r.Block)!))
-            .OrderBy(e => e.Unmet)
-            .ThenByDescending(e => e.Met)
-            .ThenBy(e => e.Reason.Block)
+        var blocked = ClosestFirst(results)
+            .ThenBy(e => e.Blocking!.Block)
             .First()
-            .Reason;
+            .Blocking!;
 
         return blocked.Block switch
         {
@@ -175,42 +173,40 @@ public class AccessEvaluator(
     /// <summary>
     /// With a session, name what the user still needs to do for the achievable entry closest to being met
     /// </summary>
-    private static AccessDecision GetSessionAchievableDecision(List<List<RoleResult>> achievable,
+    private static AccessDecision GetSessionAchievableDecision(List<EntryResult> achievable,
         AppointmentRoleEvaluation appointments,
         Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)> roleProviders)
     {
-        var closest = achievable
-            .OrderBy(e => e.Count(r => r.State != RoleState.Met))
-            .ThenByDescending(e => e.Count(r => r.State == RoleState.Met))
-            .First();
-        var steps = closest
+        var needed = ClosestFirst(achievable).First().Roles
             .Where(r => r.State == RoleState.Achievable)
             .Select(r => appointments.AppointmentRoles.Contains(r.Role)
                 ? RoleProviderType.Appointment
                 : roleProviders[r.Role].Type)
-            .Distinct()
-            .OrderBy(StepOrder)
-            .ToList();
+            .ToHashSet();
 
-        if (steps is [RoleProviderType.Appointment])
+        if (needed.SetEquals([RoleProviderType.Appointment]))
             return new AccessDecision(HttpStatusCode.Unauthorized, "Appointment required", "Enter your appointment key");
 
-        var note = string.Join(" and ", steps.Select(t => t switch
-        {
-            RoleProviderType.Oidc => "sign in",
-            RoleProviderType.Clickthrough => "accept the terms of use",
-            _ => "enter your appointment key",
-        }));
+        var note = string.Join(" and ", Steps.Where(s => needed.Contains(s.Type)).Select(s => s.Text));
         return new AccessDecision(HttpStatusCode.Unauthorized, "Additional access required",
             char.ToUpperInvariant(note[0]) + note[1..]);
-
-        static int StepOrder(RoleProviderType type) => type switch
-        {
-            RoleProviderType.Clickthrough => 0,
-            RoleProviderType.Oidc => 1,
-            _ => 2,
-        };
     }
+
+    /// <summary>
+    /// What the user does to be granted a role, by provider type, in the order they're listed in a 401 note
+    /// </summary>
+    private static readonly (RoleProviderType Type, string Text)[] Steps =
+    [
+        (RoleProviderType.Clickthrough, "accept the terms of use"),
+        (RoleProviderType.Oidc, "sign in"),
+        (RoleProviderType.Appointment, "enter your appointment key"),
+    ];
+
+    /// <summary>
+    /// Entries closest to being met first: fewest unmet roles, then most met roles
+    /// </summary>
+    private static IOrderedEnumerable<EntryResult> ClosestFirst(IEnumerable<EntryResult> entries)
+        => entries.OrderBy(e => e.Unmet).ThenByDescending(e => e.Met);
 
     private static AccessDecision GetAppointmentDecision(AppointmentDenial denial)
         => denial.Reason switch
@@ -236,5 +232,22 @@ public class AccessEvaluator(
         AppointmentDenial? Denial = null)
     {
         public static RoleResult Met(string role) => new(role, RoleState.Met);
+    }
+
+    /// <summary>
+    /// The results of an entry's roles. The entry is Met if every role is met, Blocked if any role is blocked, else
+    /// Achievable
+    /// </summary>
+    private record EntryResult(List<RoleResult> Roles)
+    {
+        public int Unmet => Roles.Count(r => r.State != RoleState.Met);
+        public int Met => Roles.Count - Unmet;
+
+        public RoleState State => Unmet == 0 ? RoleState.Met
+            : Blocking != null ? RoleState.Blocked
+            : RoleState.Achievable;
+
+        /// <summary>The blocked role with the highest priority reason, null if none blocked</summary>
+        public RoleResult? Blocking => Roles.Where(r => r.State == RoleState.Blocked).MinBy(r => r.Block);
     }
 }
