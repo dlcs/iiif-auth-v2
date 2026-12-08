@@ -252,6 +252,10 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("origin");
 
+                    b.Property<Guid?>("RoleProviderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("role_provider_id");
+
                     b.Property<string>("Roles")
                         .IsRequired()
                         .HasColumnType("text")
@@ -331,6 +335,13 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("origin");
+
+                    b.Property<string>("ProviderRoles")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("provider_roles")
+                        .HasDefaultValueSql("'{}'::jsonb");
 
                     b.Property<string>("Roles")
                         .IsRequired()
