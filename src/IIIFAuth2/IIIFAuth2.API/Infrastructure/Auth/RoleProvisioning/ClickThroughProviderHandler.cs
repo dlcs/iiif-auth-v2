@@ -35,7 +35,8 @@ public class ClickThroughProviderHandler
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<ClickthroughConfiguration>();
-        return roleProvisionGranter.CompleteRequest(customerId, requestOrigin, configuration,
+        return roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviderId!.Value, requestOrigin,
+            configuration,
             () => GetRolesToBeGranted(customerId, accessService), cancellationToken);
     }
 

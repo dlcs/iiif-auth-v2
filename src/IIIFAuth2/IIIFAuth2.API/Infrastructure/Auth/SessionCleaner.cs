@@ -1,7 +1,10 @@
 ﻿using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
+using IIIFAuth2.Core.Models.Domain;
 using LazyCache;
+using Microsoft.EntityFrameworkCore;
+using Z.EntityFramework.Plus;
 
 namespace IIIFAuth2.API.Infrastructure.Auth;
 
@@ -21,35 +24,67 @@ public class SessionCleaner : SessionManagerBase
         this.appCache = appCache;
     }
     
-    public async Task<bool> LogoutUser(int customerId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Log the user out of an access service: remove the roles granted by its role-provider, and the session's
+    /// appointments from it. Roles and appointments from other providers are kept, unless nothing is left, in which
+    /// case the session is expired and the cookie removed
+    /// </summary>
+    public async Task<bool> LogoutUser(int customerId, string accessServiceName, CancellationToken cancellationToken)
     {
-        var sessionUser = await GetExistingSession(customerId, cancellationToken);
+        var sessionUser = await GetCurrentSession(customerId, null, cancellationToken);
         if (sessionUser == null) return false;
-        
-        Logger.LogDebug("Logging out session {SessionUserId} for {CustomerId}", sessionUser.Id, customerId);
 
-        var saveSuccess = await ExpireSessionInDatabase(cancellationToken, sessionUser);
-        
-        InvalidateCache(sessionUser);
+        var accessService = (await DbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
+            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
+        if (accessService?.RoleProviderId == null)
+        {
+            Logger.LogDebug("Logout of {CustomerId}:{AccessServiceName} but it has no role-provider", customerId,
+                accessServiceName);
+            return false;
+        }
 
-        await AuthAspectManager.RemoveCookieFromResponse(sessionUser.Customer);
+        Logger.LogDebug("Logging session {SessionUserId} for {CustomerId} out of {AccessServiceName}", sessionUser.Id,
+            customerId, accessServiceName);
+        Guid[] providerIds = [accessService.RoleProviderId.Value];
+        sessionUser.RemoveProviderRoles(providerIds);
+        var sessionAppointments = await DbContext.SessionAppointments
+            .Where(sa => sa.SessionUserId == sessionUser.Id)
+            .Select(sa => new { SessionAppointment = sa, sa.Appointment.RoleProviderId })
+            .ToListAsync(cancellationToken);
+        var removedAppointments = sessionAppointments
+            .Where(sa => providerIds.Contains(sa.RoleProviderId))
+            .Select(sa => sa.SessionAppointment)
+            .ToList();
+        DbContext.SessionAppointments.RemoveRange(removedAppointments);
+
+        var nothingLeft = sessionUser.ProviderRoles.Count == 0 &&
+                          removedAppointments.Count == sessionAppointments.Count;
+        var saveSuccess = nothingLeft
+            ? await ExpireSessionInDatabase(cancellationToken, sessionUser)
+            : await SaveChanges(cancellationToken, sessionUser);
+
+        if (removedAppointments.Count > 0) QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(sessionUser.Id));
+        InvalidateCache(appCache, sessionUser);
+
+        if (nothingLeft) await AuthAspectManager.RemoveCookieFromResponse(sessionUser.Customer);
         return saveSuccess;
     }
 
-    private async Task<SessionUser?> GetExistingSession(int customerId, CancellationToken cancellationToken)
+    private async Task<bool> SaveChanges(CancellationToken cancellationToken, SessionUser sessionUser)
     {
-        if (!TryGetCookieId(customerId, out var cookieId, out _)) return null;
-        
-        var findSessionResponse = await GetSessionUser(
-            su => su.CookieId == cookieId && su.Customer == customerId,
-            customerId,
-            cookieId,
-            null,
-            cancellationToken);
+        try
+        {
+            await DbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error saving logged out SessionUser object {SessionUserId} for {CustomerId}",
+                sessionUser.Id, sessionUser.Customer);
+            return false;
+        }
+    }
 
-        return findSessionResponse.IsSuccessWithSession() ? findSessionResponse.SessionUser : null;
-    } 
-    
     private async Task<bool> ExpireSessionInDatabase(CancellationToken cancellationToken, SessionUser sessionUser)
     {
         try
@@ -64,23 +99,6 @@ public class SessionCleaner : SessionManagerBase
             Logger.LogError(ex, "Error saving expired SessionUser object {SessionUserId} for {CustomerId}",
                 sessionUser.Id, sessionUser.Customer);
             return false;
-        }
-    }
-    
-    private void InvalidateCache(SessionUser sessionUser)
-    {
-        try
-        {
-            appCache.Remove(CacheKeys.AuthAspect(sessionUser.CookieId, sessionUser.Origin));
-            appCache.Remove(CacheKeys.AuthAspect(sessionUser.CookieId));
-            appCache.Remove(CacheKeys.AuthAspect(sessionUser.AccessToken, sessionUser.Origin));
-            appCache.Remove(CacheKeys.AuthAspect(sessionUser.AccessToken));
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex,
-                "Error invalidating caches for expired SessionUser object {SessionUserId} for {CustomerId}",
-                sessionUser.Id, sessionUser.Customer);
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
+using LazyCache;
 using Microsoft.EntityFrameworkCore;
 
 namespace IIIFAuth2.API.Infrastructure.Auth;
@@ -26,6 +27,39 @@ public abstract class SessionManagerBase
         Logger = logger;
     }
     
+    /// <summary>
+    /// Remove cached session lookups for <paramref name="sessionUser"/>, e.g. after it has expired or its roles have
+    /// changed, so probe and verifyaccess see the change straight away
+    /// </summary>
+    protected void InvalidateCache(IAppCache appCache, SessionUser sessionUser)
+    {
+        try
+        {
+            appCache.Remove(CacheKeys.AuthAspect(sessionUser.CookieId, sessionUser.Origin));
+            appCache.Remove(CacheKeys.AuthAspect(sessionUser.CookieId));
+            appCache.Remove(CacheKeys.AuthAspect(sessionUser.AccessToken, sessionUser.Origin));
+            appCache.Remove(CacheKeys.AuthAspect(sessionUser.AccessToken));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error invalidating caches for SessionUser object {SessionUserId} for {CustomerId}",
+                sessionUser.Id, sessionUser.Customer);
+        }
+    }
+
+    /// <summary>
+    /// Get the valid session of the current cookie for customer, and origin if specified. Null if none
+    /// </summary>
+    protected async Task<SessionUser?> GetCurrentSession(int customerId, string? origin,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetCookieId(customerId, out var cookieId, out _)) return null;
+
+        var existing = await GetSessionUser(su => su.CookieId == cookieId && su.Customer == customerId,
+            customerId, cookieId, origin, cancellationToken);
+        return existing.IsSuccessWithSession() ? existing.SessionUser : null;
+    }
+
     protected bool TryGetCookieId(int customerId, [NotNullWhen(true)] out string? cookieId,
         [NotNullWhen(false)] out GetSessionStatus? status)
     {

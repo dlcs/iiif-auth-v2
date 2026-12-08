@@ -29,7 +29,8 @@ public class HandleLogoutRequestHandler : IRequestHandler<HandleLogoutRequest, b
     
     public async Task<bool> Handle(HandleLogoutRequest request, CancellationToken cancellationToken)
     {
-        var success = await sessionCleaner.LogoutUser(request.CustomerId, cancellationToken);
+        var success = await sessionCleaner.LogoutUser(request.CustomerId, request.AccessServiceName,
+            cancellationToken);
         return success;
     }
 }
