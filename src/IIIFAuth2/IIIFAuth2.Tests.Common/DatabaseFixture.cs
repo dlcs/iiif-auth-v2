@@ -45,6 +45,9 @@ public class DatabaseFixture : IAsyncLifetime
     public const string CombinedService = "sign-in";
     public const string CombinedServiceLabel = "Sign in or enter an appointment key";
     public Guid CombinedAccessId;
+    /// <summary>Requires both the oidc and appointment role-providers, so renders steps</summary>
+    public const string AllRequiredService = "sign-in-and-key";
+    public Guid AllRequiredAccessId;
 
     public DatabaseFixture()
     {
@@ -83,7 +86,7 @@ public class DatabaseFixture : IAsyncLifetime
         DbContext.Database.ExecuteSqlRaw("DELETE FROM appointments;");
         DbContext.Database.ExecuteSqlRaw("DELETE FROM session_users;");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM roles WHERE role_provider_id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
-        DbContext.Database.ExecuteSqlRaw($"DELETE FROM access_services WHERE id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}', '{CombinedAccessId.ToString()}');");
+        DbContext.Database.ExecuteSqlRaw($"DELETE FROM access_services WHERE id not in ('{ClickthroughAccessId.ToString()}', '{OidcAccessId.ToString()}', '{IpRestrictionAccessId.ToString()}', '{AppointmentAccessId.ToString()}', '{CombinedAccessId.ToString()}', '{AllRequiredAccessId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM role_providers WHERE id not in ('{ClickthroughRoleProviderId.ToString()}', '{OidcRoleProviderId.ToString()}', '{IpRestrictionRoleProviderId.ToString()}', '{AppointmentRoleProviderId.ToString()}');");
         DbContext.Database.ExecuteSqlRaw($"DELETE FROM customer_cookie_domains WHERE customer != '{Customer}';");
     }
@@ -188,8 +191,17 @@ public class DatabaseFixture : IAsyncLifetime
             Label = new LanguageMap("en", CombinedServiceLabel),
             RoleProviders = [oidcRoleProvider, appointmentRoleProvider]
         };
+        var allRequiredAccessService = new AccessService
+        {
+            Customer = Customer,
+            Id = AllRequiredAccessId,
+            Name = AllRequiredService,
+            Profile = AccessServiceProfiles.Active,
+            RequireAll = true,
+            RoleProviders = [oidcRoleProvider, appointmentRoleProvider]
+        };
         DbContext.AccessServices.AddRange(clickthroughAccessService, oidcAccessService, ipRestrictionAccessService,
-            appointmentAccessService, combinedAccessService);
+            appointmentAccessService, combinedAccessService, allRequiredAccessService);
 
         DbContext.Roles.AddRange(new Role
         {
@@ -224,6 +236,7 @@ public class DatabaseFixture : IAsyncLifetime
         IpRestrictionRoleProviderId = ipRestrictionRoleProvider.Id;
         AppointmentAccessId = appointmentAccessService.Id;
         CombinedAccessId = combinedAccessService.Id;
+        AllRequiredAccessId = allRequiredAccessService.Id;
         AppointmentRoleProviderId = appointmentRoleProvider.Id;
 
         DbContext.CustomerCookieDomains.Add(new CustomerCookieDomain

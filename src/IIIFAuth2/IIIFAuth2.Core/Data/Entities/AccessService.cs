@@ -58,6 +58,12 @@ public class AccessService : IHaveCustomer
     public List<RoleProvider> RoleProviders { get; set; } = new();
 
     /// <summary>
+    /// If true the user must complete every one of <see cref="RoleProviders"/> (e.g. sign in AND enter an appointment
+    /// key), rendered as steps. Otherwise the user picks one of them. Used for AND role entries
+    /// </summary>
+    public bool RequireAll { get; set; }
+
+    /// <summary>
     /// How each of <see cref="RoleProviders"/> is presented by this access service
     /// </summary>
     public List<AccessServiceRoleProvider> RoleProviderLinks { get; set; } = new();

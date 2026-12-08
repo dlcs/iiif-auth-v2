@@ -488,18 +488,49 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
 
     [Theory]
     [InlineData(9311, "entra,appt", new[] { "all" })]
-    [InlineData(9312, "entra%2Bappt", new[] { "all" })]
+    [InlineData(9312, "entra%2Bappt", new[] { "entra", "appt" })]
     [InlineData(9313, "entra", new[] { "entra" })]
     [InlineData(9314, "appt", new[] { "appt" })]
     public async Task GetServicesDescription_InteractiveRoles_UseServiceMatchingProviders(int customer, string roles,
         string[] expected)
     {
-        // services: entra {entra}, appt {appt}, all {entra, appt}. Customer per case as records are cached
+        // services: entra {entra}, appt {appt}, all {entra, appt}. Customer per case as records are cached. AND has no
+        // service requiring all, so individual services
         await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]), ("all", ["entra", "appt"]));
 
         var ids = await GetServiceIds(customer, roles);
 
         ids.Should().Equal(expected.Select(e => ServiceId(customer, e)));
+    }
+
+    [Theory]
+    [InlineData(9321, "entra%2Bappt", new[] { "and-all" })]
+    [InlineData(9322, "entra,appt", new[] { "all" })]
+    [InlineData(9323, "entra", new[] { "entra" })]
+    [InlineData(9324, "entra%2Bappt,okta", new[] { "and-all", "okta" })]
+    [InlineData(9325, "entra%2Bappt%2Bclick", new[] { "and-all", "click" })]
+    public async Task GetServicesDescription_AndEntry_UsesServiceRequiringAll(int customer, string roles,
+        string[] expected)
+    {
+        // Customer per case as records are cached
+        await AddProviderSet(customer, ("entra", ["entra"]), ("okta", ["okta"]), ("all", ["entra", "appt"]),
+            ("and-all", ["entra", "appt"]), ("click", ["click"]));
+
+        var ids = await GetServiceIds(customer, roles);
+
+        ids.Should().Equal(expected.Select(e => ServiceId(customer, e)));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_AndEntry_IgnoresServiceRequiringMoreProviders()
+    {
+        const int customer = 9326;
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]),
+            ("and-everything", ["entra", "appt", "okta"]));
+
+        var ids = await GetServiceIds(customer, "entra%2Bappt");
+
+        ids.Should().BeEquivalentTo([ServiceId(customer, "entra"), ServiceId(customer, "appt")]);
     }
 
     [Fact]
@@ -568,7 +599,8 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
 
     /// <summary>
     /// Add a provider + role per distinct provider name (type from name: entra/okta Oidc, appt Appointment, click*
-    /// Clickthrough, ip:* IpRestriction), and an access service per (name, providers)
+    /// Clickthrough, ip:* IpRestriction), and an access service per (name, providers). Services named and-* require all
+    /// their providers
     /// </summary>
     private async Task AddProviderSet(int customer, params (string Name, string[] Providers)[] services)
     {
@@ -597,7 +629,8 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
             Profile = s.Providers.All(n => n.StartsWith("ip:"))
                 ? AccessServiceProfiles.External
                 : AccessServiceProfiles.Active,
-            RoleProviders = s.Providers.Select(n => providers[n]).ToList()
+            RoleProviders = s.Providers.Select(n => providers[n]).ToList(),
+            RequireAll = s.Name.StartsWith("and-")
         }));
         await dbContext.SaveChangesAsync();
         dbContext.ChangeTracker.Clear();

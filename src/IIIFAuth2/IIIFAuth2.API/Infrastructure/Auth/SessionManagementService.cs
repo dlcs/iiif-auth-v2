@@ -299,6 +299,24 @@ public class SessionManagementService : SessionManagerBase
         return sessionUser;
     }
 
+    /// <summary>
+    /// Ids of the role-providers whose roles or appointments are held by the valid session of the current cookie, for
+    /// customer + origin. Used to show which steps of an access service requiring all of its providers are done
+    /// </summary>
+    public async Task<HashSet<Guid>> GetCurrentSessionRoleProviderIds(int customerId, string origin,
+        CancellationToken cancellationToken)
+    {
+        var session = await GetCurrentSession(customerId, origin, cancellationToken);
+        if (session == null) return [];
+
+        var now = DateTime.UtcNow;
+        var appointmentProviders = await DbContext.SessionAppointments.AsNoTracking()
+            .Where(sa => sa.SessionUserId == session.Id && sa.Appointment.End > now)
+            .Select(sa => sa.Appointment.RoleProviderId)
+            .ToListAsync(cancellationToken);
+        return appointmentProviders.Concat(session.ProviderRoles.Keys).ToHashSet();
+    }
+
     private async Task SaveChangesWithRowCountCheck(string operation, int expectedCount = 1,
         CancellationToken cancellationToken = default)
     {

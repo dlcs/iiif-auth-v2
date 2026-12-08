@@ -1446,6 +1446,112 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>();
     }
 
+    [Fact]
+    public async Task AccessService_RequireAll_RendersStepsNotDone_IfNoSession()
+    {
+        // Act
+        var response = await httpClient.GetAsync(AllRequiredPath());
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelector("ol").Should().NotBeNull("steps, not a choice");
+        document.QuerySelectorAll("li.done").Should().BeEmpty();
+        document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>().Select(a => new Uri(a.Href).AbsolutePath)
+            .Should().BeEquivalentTo(
+                $"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.OidcService}",
+                $"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.AppointmentService}");
+    }
+
+    [Fact]
+    public async Task AccessService_RequireAll_MarksStepDone_IfSessionHasProviderRole()
+    {
+        // Arrange
+        var session = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] });
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get, AllRequiredPath(), session.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelectorAll("li.done").Should().ContainSingle();
+        document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>().Should().ContainSingle()
+            .Which.Href.Should().Contain($"/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.AppointmentService}");
+    }
+
+    [Fact]
+    public async Task AccessService_RequireAll_ClosesWindow_IfEveryStepDone()
+    {
+        // Arrange
+        var appointment = await CreateAppointment(nameof(AccessService_RequireAll_ClosesWindow_IfEveryStepDone));
+        var session = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] }, appointment.Id);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get, AllRequiredPath(), session.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
+    }
+
+    [Fact]
+    public async Task AppointmentKey_RequireAll_RedirectsToSteps()
+    {
+        // Arrange
+        var appointment = await CreateAppointment(nameof(AppointmentKey_RequireAll_RedirectsToSteps));
+
+        // Act
+        var response = await PostAppointmentKey(DatabaseFixture.AllRequiredService, appointment.Token);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var location = response.Headers.Location!;
+        location.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}", "returns to steps");
+        Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query)["origin"].ToString()
+            .Should().Be(httpClient.BaseAddress!.ToString());
+        (await dbContext.SessionAppointments.AsNoTracking().SingleAsync()).AppointmentId.Should().Be(appointment.Id);
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession()
+    {
+        // Arrange - appointment entered first, then signed in
+        var appointment =
+            await CreateAppointment(nameof(AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession));
+        var existing = await CreateSession([], appointment.Id);
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.OidcRoleProviderId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession);
+        A.CallTo(() =>
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                    A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get, 
+            $"/access/99/{DatabaseFixture.AllRequiredService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}",
+            existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}");
+        var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments)
+            .SingleAsync(su => su.CookieId == existing.CookieId);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
+        session.SessionAppointments.Should().ContainSingle().Which.AppointmentId.Should().Be(appointment.Id);
+    }
+
+    private string AllRequiredPath() =>
+        $"/access/99/{DatabaseFixture.AllRequiredService}?origin={httpClient.BaseAddress}";
+
     private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId)
     {
         var request = new HttpRequestMessage(method, path);

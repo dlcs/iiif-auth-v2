@@ -25,6 +25,7 @@ public class RoleProviderService
     private readonly AppointmentProviderHandler appointmentProviderHandler;
     private readonly IHttpContextAccessor httpContextAccessor;
     private readonly IUrlPathProvider urlPathProvider;
+    private readonly SessionManagementService sessionManagementService;
     private readonly ILogger<RoleProviderService> logger;
 
     public RoleProviderService(
@@ -34,6 +35,7 @@ public class RoleProviderService
         AppointmentProviderHandler appointmentProviderHandler,
         IHttpContextAccessor httpContextAccessor,
         IUrlPathProvider urlPathProvider,
+        SessionManagementService sessionManagementService,
         ILogger<RoleProviderService> logger)
     {
         this.dbContext = dbContext;
@@ -42,13 +44,14 @@ public class RoleProviderService
         this.appointmentProviderHandler = appointmentProviderHandler;
         this.httpContextAccessor = httpContextAccessor;
         this.urlPathProvider = urlPathProvider;
+        this.sessionManagementService = sessionManagementService;
         this.logger = logger;
     }
 
     /// <summary>
     /// Handle 'initial' role-provision request, which is when a user requests the access-service for the first time.
     /// If the access service offers several providers, and <paramref name="roleProviderName"/> isn't specified, the
-    /// user is offered a choice of providers. Returns null if access service, or specified provider, not found.
+    /// user is offered a choice of providers, or the steps to complete if the service requires all of them. Returns null if access service, or specified provider, not found.
     /// </summary>
     public async Task<HandleRoleProvisionResponse?> HandleInitialRequest(int customerId, string accessServiceName,
         Uri requestOrigin, string? roleProviderName = null, CancellationToken cancellationToken = default)
@@ -68,7 +71,7 @@ public class RoleProviderService
                     accessService.Id, roleProviderName);
                 return null;
             case > 1:
-                return GetProviderChoice(accessService, providers, requestOrigin);
+                return await GetProviderChoice(accessService, providers, requestOrigin, cancellationToken);
         }
 
         var (roleProvider, providerConfiguration) = providers[0];
@@ -80,7 +83,7 @@ public class RoleProviderService
                 // By the time access-service is accessed the user has agreed to terms so we can complete request
                 var clickthroughResult = await clickthroughRoleHandler.CompleteRequest(customerId, requestOrigin,
                     accessService, providerId, providerConfiguration, cancellationToken);
-                return clickthroughResult;
+                return ReturnToSteps(accessService, clickthroughResult, requestOrigin);
             }
             case RoleProviderType.Oidc:
             {
@@ -115,10 +118,11 @@ public class RoleProviderService
 
         // Use the provider login was started with. Tokens issued before this was recorded have none, the service's
         // only OIDC provider is used for those
-        var tokenProviderId = await dbContext.RoleProvisionTokens.AsNoTracking()
+        var token = await dbContext.RoleProvisionTokens.AsNoTracking()
             .Where(t => t.Id == roleProvisionToken && t.Customer == customerId)
-            .Select(t => t.RoleProviderId)
+            .Select(t => new { t.RoleProviderId, t.Origin })
             .SingleOrDefaultAsync(cancellationToken);
+        var tokenProviderId = token?.RoleProviderId;
         var oidcProviders = GetProviderConfigurationsForHost(accessService)
             .Where(p => p.Configuration is OidcConfiguration)
             .Where(p => tokenProviderId == null || p.RoleProvider.Id == tokenProviderId)
@@ -133,7 +137,7 @@ public class RoleProviderService
 
         var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvider.Id, roleProvisionToken, authCode,
             accessService, providerConfiguration, cancellationToken);
-        return result;
+        return token == null ? result : ReturnToSteps(accessService, result, new Uri(token.Origin));
     }
 
     /// <summary>
@@ -156,8 +160,9 @@ public class RoleProviderService
             return null;
         }
 
-        return await appointmentProviderHandler.CompleteRequest(customerId, appointmentKey, requestOrigin,
+        var result = await appointmentProviderHandler.CompleteRequest(customerId, appointmentKey, requestOrigin,
             accessService, providerConfiguration, cancellationToken);
+        return ReturnToSteps(accessService, result, requestOrigin);
     }
 
     private async Task<AccessService?> GetAccessServices(int customerId, string accessServiceName)
@@ -170,12 +175,34 @@ public class RoleProviderService
     }
 
     /// <summary>
-    /// Offer a link per interactive provider, labelled and ordered by the access service's link to the provider. Only
-    /// Oidc and Appointment providers are combined in one service, others are logged and skipped
+    /// A step of a service requiring all its providers is done, return to the service's steps page (which closes the
+    /// window once every step is done) rather than closing the window
     /// </summary>
-    private HandleRoleProvisionResponse GetProviderChoice(AccessService accessService,
-        List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers, Uri requestOrigin)
+    /// <remarks>
+    /// shortcut: a sign-in needing a significant gesture (origin not on a controlled domain) still closes the window
+    /// after the gesture, the user reopens the service to continue. Carry the steps uri on the token if that's common
+    /// </remarks>
+    private HandleRoleProvisionResponse ReturnToSteps(AccessService accessService, HandleRoleProvisionResponse result,
+        Uri requestOrigin)
+        => accessService.RequireAll && result.RoleProvisionHandled
+            ? HandleRoleProvisionResponse.Redirect(new Uri(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+                urlPathProvider.GetAccessServicePath(accessService).ToString(), "origin", requestOrigin.ToString())))
+            : result;
+
+    /// <summary>
+    /// Offer a link per interactive provider, labelled and ordered by the access service's link to the provider. Only
+    /// Oidc and Appointment providers are combined in one service, others are logged and skipped.
+    /// If the service requires all providers, each is a step marked done if the current session has its roles or
+    /// appointments, and once every step is done the request is handled
+    /// </summary>
+    private async Task<HandleRoleProvisionResponse> GetProviderChoice(AccessService accessService,
+        List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers, Uri requestOrigin,
+        CancellationToken cancellationToken)
     {
+        var doneProviders = accessService.RequireAll
+            ? await sessionManagementService.GetCurrentSessionRoleProviderIds(accessService.Customer,
+                requestOrigin.ToString(), cancellationToken)
+            : [];
         var servicePath = urlPathProvider.GetAccessServicePath(accessService).ToString();
         var links = accessService.RoleProviderLinks.ToDictionary(l => l.RoleProviderId);
         var options = new List<ProviderChoiceOption>();
@@ -202,11 +229,15 @@ public class RoleProviderService
 
             var uri = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
                 $"{servicePath}/{Uri.EscapeDataString(roleProvider.Name)}", "origin", requestOrigin.ToString());
-            options.Add(new ProviderChoiceOption(label, new Uri(uri)));
+            options.Add(new ProviderChoiceOption(label, new Uri(uri), doneProviders.Contains(roleProvider.Id)));
         }
 
+        if (accessService.RequireAll && options.Count > 0 && options.All(o => o.Done))
+            return HandleRoleProvisionResponse.Handled();
+
         var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultChoiceTitle;
-        return HandleRoleProvisionResponse.ProviderChoice(new ProviderChoiceModel(title, options));
+        return HandleRoleProvisionResponse.ProviderChoice(
+            new ProviderChoiceModel(title, options, accessService.RequireAll));
     }
 
     private List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> GetProviderConfigurationsForHost(

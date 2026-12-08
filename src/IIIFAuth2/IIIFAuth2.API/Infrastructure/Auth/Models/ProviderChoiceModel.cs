@@ -5,8 +5,10 @@ namespace IIIFAuth2.API.Infrastructure.Auth.Models;
 /// </summary>
 /// <param name="Title">Title of page</param>
 /// <param name="Options">A link per provider</param>
-public record ProviderChoiceModel(string Title, IReadOnlyList<ProviderChoiceOption> Options);
+/// <param name="RequireAll">If true every option is a step the user must complete, else the user picks one</param>
+public record ProviderChoiceModel(string Title, IReadOnlyList<ProviderChoiceOption> Options, bool RequireAll = false);
 
 /// <param name="Label">Text of link, e.g. "Sign in"</param>
 /// <param name="Uri">Access service uri, with provider and origin</param>
-public record ProviderChoiceOption(string Label, Uri Uri);
+/// <param name="Done">For steps, whether the user's session already has this provider's roles or appointments</param>
+public record ProviderChoiceOption(string Label, Uri Uri, bool Done = false);
