@@ -17,7 +17,7 @@ public static class SessionUserX
     {
         session.ProviderRoles = new Dictionary<Guid, List<string>>(session.ProviderRoles)
         {
-            [roleProviderId] = roles.Distinct().ToList()
+            [roleProviderId] = [.. roles.Distinct()]
         };
         session.Roles = UnionOfProviderRoles(session);
     }

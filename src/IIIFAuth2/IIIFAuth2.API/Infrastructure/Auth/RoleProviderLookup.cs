@@ -1,4 +1,3 @@
-using IIIFAuth2.API.Infrastructure.Web;
 using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Models.Domain;
@@ -29,7 +28,10 @@ internal static class RoleProviderLookup
         foreach (var role in customerRoles.Where(r => roles.Contains(r.Id)))
         {
             if (!accessServices.TryGetValue(role.AccessServiceId, out var accessService) ||
-                accessService.RoleProvider == null) continue;
+                accessService.RoleProvider == null)
+            {
+                continue;
+            }
             var configuration = accessService.RoleProvider.Configuration.GetConfigurationOrDefault(host);
             if (configuration != null) lookup[role.Id] = (accessService.RoleProvider.Id, configuration.Config);
         }

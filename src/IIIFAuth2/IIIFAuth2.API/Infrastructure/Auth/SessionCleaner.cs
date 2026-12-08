@@ -1,4 +1,4 @@
-﻿using IIIFAuth2.API.Infrastructure.Auth.Models;
+﻿using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
@@ -34,43 +34,56 @@ public class SessionCleaner : SessionManagerBase
         var sessionUser = await GetCurrentSession(customerId, null, cancellationToken);
         if (sessionUser == null) return false;
 
-        var accessService = (await DbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
-        if (accessService?.RoleProviderId == null)
-        {
-            Logger.LogDebug("Logout of {CustomerId}:{AccessServiceName} but it has no role-provider", customerId,
-                accessServiceName);
-            return false;
-        }
+        var providerIds = await GetRoleProviderIds(customerId, accessServiceName);
+        if (providerIds == null) return false;
 
         Logger.LogDebug("Logging session {SessionUserId} for {CustomerId} out of {AccessServiceName}", sessionUser.Id,
             customerId, accessServiceName);
-        Guid[] providerIds = [accessService.RoleProviderId.Value];
+        
         sessionUser.RemoveProviderRoles(providerIds);
-        var sessionAppointments = await DbContext.SessionAppointments
-            .Where(sa => sa.SessionUserId == sessionUser.Id)
-            .Select(sa => new { SessionAppointment = sa, sa.Appointment.RoleProviderId })
-            .ToListAsync(cancellationToken);
-        var removedAppointments = sessionAppointments
-            .Where(sa => providerIds.Contains(sa.RoleProviderId))
-            .Select(sa => sa.SessionAppointment)
-            .ToList();
-        DbContext.SessionAppointments.RemoveRange(removedAppointments);
-
-        var nothingLeft = sessionUser.ProviderRoles.Count == 0 &&
-                          removedAppointments.Count == sessionAppointments.Count;
+        var appointmentsLeft = await RemoveAppointments(sessionUser, providerIds, cancellationToken);
+        var nothingLeft = sessionUser.ProviderRoles.Count == 0 && !appointmentsLeft;
         var saveSuccess = nothingLeft
-            ? await ExpireSessionInDatabase(cancellationToken, sessionUser)
-            : await SaveChanges(cancellationToken, sessionUser);
+            ? await ExpireSessionInDatabase(sessionUser, cancellationToken)
+            : await SaveChanges(sessionUser, cancellationToken);
 
-        if (removedAppointments.Count > 0) QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(sessionUser.Id));
+        QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(sessionUser.Id));
         InvalidateCache(appCache, sessionUser);
 
         if (nothingLeft) await AuthAspectManager.RemoveCookieFromResponse(sessionUser.Customer);
         return saveSuccess;
     }
 
-    private async Task<bool> SaveChanges(CancellationToken cancellationToken, SessionUser sessionUser)
+    private async Task<Guid[]?> GetRoleProviderIds(int customerId, string accessServiceName)
+    {
+        var accessService = (await DbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
+            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
+        if (accessService?.RoleProviderId == null)
+        {
+            Logger.LogDebug("Logout of {CustomerId}:{AccessServiceName} but it has no role-provider", customerId,
+                accessServiceName);
+            return null;
+        }
+        
+        return [accessService.RoleProviderId.Value];
+    }
+    
+    /// <returns>true if the session still holds appointments from other providers</returns>
+    private async Task<bool> RemoveAppointments(SessionUser sessionUser, Guid[] providerIds,
+        CancellationToken cancellationToken)
+    {
+        // Get all appointments
+        var sessionAppointments = await DbContext.SessionAppointments
+            .Where(sa => sa.SessionUserId == sessionUser.Id)
+            .Select(sa => new { SessionAppointment = sa, sa.Appointment.RoleProviderId })
+            .ToListAsync(cancellationToken);
+
+        var removed = sessionAppointments.Where(sa => providerIds.Contains(sa.RoleProviderId)).ToList();
+        DbContext.SessionAppointments.RemoveRange(removed.Select(sa => sa.SessionAppointment));
+        return removed.Count < sessionAppointments.Count;
+    }
+
+    private async Task<bool> SaveChanges(SessionUser sessionUser, CancellationToken cancellationToken)
     {
         try
         {
@@ -85,7 +98,7 @@ public class SessionCleaner : SessionManagerBase
         }
     }
 
-    private async Task<bool> ExpireSessionInDatabase(CancellationToken cancellationToken, SessionUser sessionUser)
+    private async Task<bool> ExpireSessionInDatabase(SessionUser sessionUser, CancellationToken cancellationToken)
     {
         try
         {
