@@ -125,7 +125,8 @@ public class AccessEvaluator(
 
         // A provider that has granted nothing to this session can still grant the role (e.g. sign in after
         // clickthrough). One that has granted roles didn't grant this one, e.g. claims didn't map to it
-        return roleProviders.TryGetValue(role, out var provider) && !session.HasGrantFrom(provider.RoleProviderId)
+        return roleProviders.TryGetValue(role, out var provider) && Steps.Any(s => s.Type == provider.Type) &&
+               !session.HasGrantFrom(provider.RoleProviderId)
             ? new RoleResult(role, RoleState.Achievable)
             : new RoleResult(role, RoleState.Blocked, BlockReason.Forbidden);
     }

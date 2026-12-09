@@ -34,11 +34,11 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Create a new RoleProvisionToken for specified roles + customer, optionally recording the role-provider granting
-    /// them
+    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them (null
+    /// if not granting roles, e.g. OIDC state)
     /// </summary>
     public async Task<string> CreateRoleProvisionToken(int customerId, IReadOnlyCollection<string> roles, string origin,
-        CancellationToken cancellationToken, Guid? roleProviderId = null)
+        Guid? roleProviderId, CancellationToken cancellationToken)
     {
         var time = DateTime.UtcNow;
         var token = new RoleProvisionToken
@@ -74,29 +74,24 @@ public class SessionManagementService : SessionManagerBase
     public async Task<SessionUser> AddAppointmentToSession(int customerId, Guid appointmentId, string origin,
         CancellationToken cancellationToken)
     {
-        if (TryGetCookieId(customerId, out var cookieId, out _))
+        var session = await GetCurrentSession(customerId, origin, cancellationToken);
+        if (session != null)
         {
-            var existing = await GetSessionUser(su => su.CookieId == cookieId && su.Customer == customerId,
-                customerId, cookieId, origin, cancellationToken);
-            if (existing.IsSuccessWithSession())
+            var alreadyHeld = await DbContext.SessionAppointments.AnyAsync(
+                sa => sa.SessionUserId == session.Id && sa.AppointmentId == appointmentId, cancellationToken);
+            if (!alreadyHeld)
             {
-                var session = existing.SessionUser!;
-                var alreadyHeld = await DbContext.SessionAppointments.AnyAsync(
-                    sa => sa.SessionUserId == session.Id && sa.AppointmentId == appointmentId, cancellationToken);
-                if (!alreadyHeld)
-                {
-                    DbContext.SessionAppointments.Add(new SessionAppointment
-                        { SessionUserId = session.Id, AppointmentId = appointmentId });
-                    await SaveChangesWithRowCountCheck("Add appointment to session",
-                        cancellationToken: cancellationToken);
-                    QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(session.Id));
-                }
-
-                Logger.LogDebug("Added appointment {AppointmentId} to existing session {SessionId}", appointmentId,
-                    session.Id);
-                await AuthAspectManager.IssueCookie(session);
-                return session;
+                DbContext.SessionAppointments.Add(new SessionAppointment
+                    { SessionUserId = session.Id, AppointmentId = appointmentId });
+                await SaveChangesWithRowCountCheck("Add appointment to session",
+                    cancellationToken: cancellationToken);
+                QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(session.Id));
             }
+
+            Logger.LogDebug("Added appointment {AppointmentId} to existing session {SessionId}", appointmentId,
+                session.Id);
+            await AuthAspectManager.IssueCookie(session);
+            return session;
         }
 
         const int expectedRowCount = 2;

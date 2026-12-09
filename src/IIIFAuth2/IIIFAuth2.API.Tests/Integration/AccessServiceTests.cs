@@ -3,6 +3,8 @@ using Amazon.SecretsManager;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using FakeItEasy;
+using IIIF.Auth.V2;
+using IIIF.Serialisation;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Oidc;
 using IIIFAuth2.API.Models.Domain;
@@ -938,6 +940,25 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task AccessService_Clickthrough_ProbeOfCachedSession_SeesNewRoles()
+    {
+        // Arrange - probe caches the session, which is missing the clickthrough role
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] });
+        var probePath =
+            $"/probe_internal/99/2/foo?roles={Uri.EscapeDataString(DatabaseFixture.ClickthroughRoleUri)}";
+        (await Probe(probePath, existing.AccessToken)).Status.Should().Be(401);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.ClickthroughService}?origin={httpClient.BaseAddress}", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Probe(probePath, existing.AccessToken)).Status.Should().Be(200, "cached session is invalidated");
+    }
+
+    [Fact]
     public async Task AccessService_OAuth2Callback_ReplacesOnlyOidcRolesOfExistingSession()
     {
         // Arrange - previous user's oidc roles, plus clickthrough and an appointment
@@ -1094,6 +1115,15 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         foreach (var (providerId, roles) in providerRoles) tracked.SetProviderRoles(providerId, roles);
         await context.SaveChangesAsync();
         return tracked;
+    }
+
+    private async Task<AuthProbeResult2> Probe(string path, string accessToken)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Authorization", $"Bearer {accessToken}");
+        var response = await httpClient.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>();
     }
 
     private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId)

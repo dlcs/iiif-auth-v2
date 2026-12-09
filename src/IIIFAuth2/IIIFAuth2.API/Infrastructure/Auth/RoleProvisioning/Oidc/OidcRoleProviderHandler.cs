@@ -43,7 +43,7 @@ public class OidcRoleProviderHandler
         ValidateProviderIsSupported(configuration);
 
         var roleProvisionTokenId = await sessionManagementService.CreateRoleProvisionToken(customerId,
-            Array.Empty<string>(), requestOrigin.ToString(), cancellationToken);
+            Array.Empty<string>(), requestOrigin.ToString(), null, cancellationToken);
         
         var loginUrl = await auth0Client.GetAuthLoginUrl(configuration, accessService, roleProvisionTokenId, cancellationToken);
         return HandleRoleProvisionResponse.Redirect(loginUrl);
