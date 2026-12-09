@@ -630,7 +630,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task Logout_Returns204_IfNoCookieProvided()
+    public async Task Logout_Returns200_IfNoCookieProvided()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -639,11 +639,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.GetAsync(path);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelector("p")!.TextContent.Should().Be("You have been logged out");
+        AssertCloseWindow(document);
     }
     
     [Fact]
-    public async Task Logout_Returns204_IfCookieProvided_ButInvalidFormat()
+    public async Task Logout_Returns200_IfCookieProvided_ButInvalidFormat()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -654,11 +657,11 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
     
     [Fact]
-    public async Task Logout_Returns204_IfCookieProvidedWithId_ButIdNotInDatabase()
+    public async Task Logout_Returns200_IfCookieProvidedWithId_ButIdNotInDatabase()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -669,14 +672,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
     
     [Fact]
-    public async Task Logout_Returns204_AndMarksAsExpired_IfCookieValid_AndInDatabase()
+    public async Task Logout_Returns200_AndMarksAsExpired_IfCookieValid_AndInDatabase()
     {
         // Arrange
-        const string cookieId = nameof(Logout_Returns204_AndMarksAsExpired_IfCookieValid_AndInDatabase);
+        const string cookieId = nameof(Logout_Returns200_AndMarksAsExpired_IfCookieValid_AndInDatabase);
         var sessionUser =
             await dbContext.SessionUsers.AddAsync(CreateSessionUser(cookieId, expires: DateTime.UtcNow.AddHours(1)));
         await dbContext.SaveChangesAsync();
@@ -689,7 +692,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         await dbContext.Entry(sessionUser.Entity).ReloadAsync();
         sessionUser.Entity.LastChecked.Should().HaveValue();
         sessionUser.Entity.Expires.Should().BeBefore(DateTime.UtcNow);
@@ -711,7 +714,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         response.Headers.Should().ContainKey("Set-Cookie");
         var cookie = response.Headers.SingleOrDefault(header => header.Key == "Set-Cookie").Value.First();
@@ -1040,7 +1043,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             existing.CookieId);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.Should().NotContainKey("Set-Cookie", "session still has roles");
         var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync();
         session.Expires.Should().BeAfter(DateTime.UtcNow);
@@ -1062,7 +1065,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             $"/access/99/{DatabaseFixture.AppointmentService}/logout", existing.CookieId);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await dbContext.SessionAppointments.AnyAsync()).Should().BeFalse();
         (await dbContext.Appointments.AnyAsync(a => a.Id == appointment.Id)).Should().BeTrue("key can be reused");
         var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync();
@@ -1082,7 +1085,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             $"/access/99/{DatabaseFixture.ClickthroughService}/logout", existing.CookieId);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.Should().ContainKey("Set-Cookie");
         (await dbContext.SessionUsers.AsNoTracking().SingleAsync()).Expires.Should().BeBefore(DateTime.UtcNow);
     }
@@ -1197,11 +1200,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     private static async Task AssertCloseWindow(HttpResponseMessage response)
+        => AssertCloseWindow(new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync()));
+
+    private static void AssertCloseWindow(IHtmlDocument document)
     {
-        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
         document.QuerySelector("form").Should().BeNull();
         (document.QuerySelector("p:nth-child(2)") as IHtmlParagraphElement)!.TextContent
             .Should().Be("This window should close automatically...");
+        document.QuerySelector("button#close-window").Should().NotBeNull("fallback if window.close() is blocked");
     }
 
     private async Task AssertFormWithError(HttpResponseMessage response, string error)
