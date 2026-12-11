@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IIIFAuth2.Core.Data.Migrations
 {
     [DbContext(typeof(AuthServicesContext))]
-    [Migration("20261201172554_role_provider name")]
-    partial class role_providername
+    [Migration("20261211100300_access_service require_all")]
+    partial class access_servicerequire_all
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -74,6 +74,10 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("profile");
 
+                    b.Property<bool>("RequireAll")
+                        .HasColumnType("boolean")
+                        .HasColumnName("require_all");
+
                     b.HasKey("Id")
                         .HasName("pk_access_services");
 
@@ -93,6 +97,14 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.Property<Guid>("RoleProviderId")
                         .HasColumnType("uuid")
                         .HasColumnName("role_provider_id");
+
+                    b.Property<string>("Label")
+                        .HasColumnType("text")
+                        .HasColumnName("label");
+
+                    b.Property<int?>("Ordinal")
+                        .HasColumnType("integer")
+                        .HasColumnName("ordinal");
 
                     b.HasKey("AccessServiceId", "RoleProviderId")
                         .HasName("pk_access_service_role_providers");
@@ -363,6 +375,13 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("origin");
 
+                    b.Property<string>("ProviderRoles")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("provider_roles")
+                        .HasDefaultValueSql("'{}'::jsonb");
+
                     b.Property<string>("Roles")
                         .IsRequired()
                         .HasColumnType("text")
@@ -377,7 +396,7 @@ namespace IIIFAuth2.Core.Data.Migrations
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessServiceRoleProvider", b =>
                 {
                     b.HasOne("IIIFAuth2.Core.Data.Entities.AccessService", null)
-                        .WithMany()
+                        .WithMany("RoleProviderLinks")
                         .HasForeignKey("AccessServiceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
@@ -432,6 +451,11 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.Navigation("Appointment");
 
                     b.Navigation("SessionUser");
+                });
+
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessService", b =>
+                {
+                    b.Navigation("RoleProviderLinks");
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.SessionUser", b =>
