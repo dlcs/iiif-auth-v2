@@ -17,17 +17,16 @@ public interface IOAuthClient
     /// Auth0: https://auth0.com/docs/api/authentication#-get-authorize
     /// Entra: https://learn.microsoft.com/en-us/azure/active-directory/develop/v2-oauth2-auth-code-flow
     /// </remarks>
-    Task<Uri> GetAuthLoginUrl(OidcConfiguration oidcConfiguration, AccessService accessService, string state, CancellationToken cancellationToken);
+    Task<Uri> GetAuthLoginUrl(OidcConfiguration oidcConfiguration, Uri callbackUrl, string state, CancellationToken cancellationToken);
 
     /// <summary>
     /// Exchange authentication code for access tokens for logged-in user
     /// </summary>
     Task<IReadOnlyCollection<string>> GetDlcsRolesForCode(OidcConfiguration oidcConfiguration,
-        AccessService accessService, string code, CancellationToken cancellationToken);
+        Uri callbackUrl, string code, CancellationToken cancellationToken);
 }
 
 public class OAuthClient(
-    IUrlPathProvider urlPathProvider,
     HttpClient httpClient,
     IJwtTokenHandler jwtTokenHandler,
     ClaimsConverter claimsConverter,
@@ -52,10 +51,9 @@ public class OAuthClient(
     /// Auth0: https://auth0.com/docs/api/authentication#-get-authorize
     /// Entra: https://learn.microsoft.com/en-us/azure/active-directory/develop/v2-oauth2-auth-code-flow
     /// </remarks>
-    public async Task<Uri> GetAuthLoginUrl(OidcConfiguration oidcConfiguration, AccessService accessService, string state, CancellationToken cancellationToken)
+    public async Task<Uri> GetAuthLoginUrl(OidcConfiguration oidcConfiguration, Uri callbackUrl, string state, CancellationToken cancellationToken)
     {
         var domain = NormalizeDomain(oidcConfiguration.Domain);
-        var callbackUrl = urlPathProvider.GetAccessServiceOAuthCallbackPath(accessService);
 
         var scopes = BuildScopes(oidcConfiguration);
 
@@ -75,8 +73,8 @@ public class OAuthClient(
         };
 
         var loginUrl = new Uri(QueryHelpers.AddQueryString(metadata.AuthorizationEndpoint, queryParams));
-        logger.LogDebug("Generated {Provider} login url {Url} for accessService {Service}",
-            oidcConfiguration.Provider, loginUrl, accessService.Id);
+        logger.LogDebug("Generated {Provider} login url {Url} for callback {CallbackUrl}",
+            oidcConfiguration.Provider, loginUrl, callbackUrl);
 
         return loginUrl;
     }
@@ -85,7 +83,7 @@ public class OAuthClient(
     /// Exchange authentication code for access token for logged-in user
     /// </summary>
     public async Task<IReadOnlyCollection<string>> GetDlcsRolesForCode(OidcConfiguration oidcConfiguration,
-        AccessService accessService, string code, CancellationToken cancellationToken)
+        Uri callbackUrl, string code, CancellationToken cancellationToken)
     {
         var domain = NormalizeDomain(oidcConfiguration.Domain);
         var metadata = await GetMetadata(domain, cancellationToken);
@@ -95,7 +93,7 @@ public class OAuthClient(
             return [];
         }
 
-        var oidcToken = await GetAuthToken(oidcConfiguration, accessService, code, metadata.TokenEndpoint, cancellationToken);
+        var oidcToken = await GetAuthToken(oidcConfiguration, callbackUrl, code, metadata.TokenEndpoint, cancellationToken);
         if (oidcToken == null)
         {
             return [];
@@ -135,14 +133,13 @@ public class OAuthClient(
     }
     
     private async Task<OAuthTokenResponse?> GetAuthToken(OidcConfiguration oidcConfiguration,
-        AccessService accessService,
+        Uri callbackUrl,
         string code,
         string tokenEndpoint,
         CancellationToken cancellationToken)
     {
         try
         {
-            var callbackUrl = urlPathProvider.GetAccessServiceOAuthCallbackPath(accessService);
             var data = new Dictionary<string, string>
             {
                 { "grant_type", "authorization_code" },

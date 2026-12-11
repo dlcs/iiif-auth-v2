@@ -86,19 +86,20 @@ public class AccessController : AuthBaseController
     }
 
     /// <summary>
-    /// Callback handler after user has authenticated with 3rd party oauth provider
+    /// Callback handler after user has authenticated with 3rd party oauth provider. <paramref name="callbackName"/> is
+    /// the role-provider name, or an access service name for callbacks registered before they were per role-provider
     /// </summary>
     [HttpGet]
-    [Route("{customerId}/{accessServiceName}/oauth2/callback")]
+    [Route("{customerId}/{callbackName}/oauth2/callback")]
     public Task<IActionResult> Oauth2Callback(
             [FromRoute] int customerId,
-            [FromRoute] string accessServiceName,
+            [FromRoute] string callbackName,
             [FromQuery] string code,
             [FromQuery(Name = "state")] string roleProvisionToken,
             CancellationToken cancellationToken)
     {
-        var oauth2Callback = new HandleOAuth2Callback(customerId, accessServiceName, code, roleProvisionToken);
-        return RoleProvisionResponseConverter(oauth2Callback, accessServiceName, cancellationToken);
+        var oauth2Callback = new HandleOAuth2Callback(customerId, callbackName, code, roleProvisionToken);
+        return RoleProvisionResponseConverter(oauth2Callback, callbackName, cancellationToken);
     }
 
     /// <summary>

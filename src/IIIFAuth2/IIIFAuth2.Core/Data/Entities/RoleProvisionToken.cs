@@ -33,6 +33,12 @@ public class RoleProvisionToken : IHaveCustomer
     /// issued before this was recorded
     /// </summary>
     public Guid? RoleProviderId { get; set; }
+
+    /// <summary>
+    /// For OIDC state, the access service sign-in started from. The callback URL is per role-provider so doesn't
+    /// identify it. Null for tokens issued before this was recorded, and for tokens granting roles
+    /// </summary>
+    public Guid? AccessServiceId { get; set; }
     
     /// <summary>
     /// For optimistic-concurrency, see https://www.npgsql.org/efcore/modeling/concurrency.html

@@ -35,10 +35,10 @@ public class SessionManagementService : SessionManagerBase
 
     /// <summary>
     /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them, or
-    /// for OIDC state the provider sign-in started with
+    /// for OIDC state the provider and access service sign-in started with
     /// </summary>
     public async Task<string> CreateRoleProvisionToken(int customerId, IReadOnlyCollection<string> roles, string origin,
-        Guid? roleProviderId, CancellationToken cancellationToken)
+        Guid? roleProviderId, Guid? accessServiceId, CancellationToken cancellationToken)
     {
         var time = DateTime.UtcNow;
         var token = new RoleProvisionToken
@@ -50,6 +50,7 @@ public class SessionManagementService : SessionManagerBase
             Used = false,
             Origin = origin,
             RoleProviderId = roleProviderId,
+            AccessServiceId = accessServiceId,
         };
 
         await DbContext.RoleProvisionTokens.AddAsync(token, cancellationToken);

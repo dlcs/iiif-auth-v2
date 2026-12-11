@@ -275,6 +275,10 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("AccessServiceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("access_service_id");
+
                     b.Property<DateTime>("Created")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created");

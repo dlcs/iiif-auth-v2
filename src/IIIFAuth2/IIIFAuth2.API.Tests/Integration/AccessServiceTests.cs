@@ -353,7 +353,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         // Arrange
         var path = $"/access/99/oidc?origin={httpClient.BaseAddress}";
         var authUri = new Uri("http://sample.idp/authorize");
-        A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._, A<AccessService>._, A<string>._, A<CancellationToken>._))
+        A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._, A<Uri>._, A<string>._, A<CancellationToken>._))
             .Returns(authUri);
         
         // Act
@@ -438,14 +438,15 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_MultipleProviders_RedirectsToLoginUrl_IfOidcProviderChosen()
+    public async Task AccessService_MultipleProviders_RedirectsToLoginUrl_WithProviderCallback_IfOidcProviderChosen()
     {
         // Arrange
         var path =
             $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.OidcService}?origin={httpClient.BaseAddress}";
         var authUri = new Uri("http://sample.idp/authorize");
         A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
-                A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
+                A<Uri>.That.Matches(u => u.AbsolutePath == $"/access/99/{DatabaseFixture.OidcService}/oauth2/callback"),
+                A<string>._,
                 A<CancellationToken>._))
             .Returns(authUri);
 
@@ -506,7 +507,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var path =
             $"/access/99/{DatabaseFixture.CombinedService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
 
@@ -521,6 +522,88 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task AccessService_OAuth2Callback_ProviderCallback_UsesTokensAccessService()
+    {
+        // Arrange - called back to the provider's URL, sign-in started from the service requiring all
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.OidcRoleProviderId,
+            AccessServiceId = dbFixture.AllRequiredAccessId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_ProviderCallback_UsesTokensAccessService);
+        var callbackPath = $"/access/99/{DatabaseFixture.OidcService}/oauth2/callback";
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._,
+                A<Uri>.That.Matches(u => u.AbsolutePath == callbackPath), code, A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await httpClient.GetAsync(
+            $"{callbackPath}?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
+
+        // Assert - returns to the steps of the service sign-in started from
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}");
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_LegacyServiceCallback_ExchangesCodeWithServiceUrl()
+    {
+        // Arrange - sign-in started before callbacks were per provider: no service on token, service URL called back
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.OidcRoleProviderId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_LegacyServiceCallback_ExchangesCodeWithServiceUrl);
+        var callbackPath = $"/access/99/{DatabaseFixture.CombinedService}/oauth2/callback";
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._,
+                A<Uri>.That.Matches(u => u.AbsolutePath == callbackPath), code, A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await httpClient.GetAsync(
+            $"{callbackPath}?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var cookieId = GetCookieId(response);
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.CookieId == cookieId);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_ReturnsError_IfCallbackNameNotProviderOrService()
+    {
+        // Arrange - token is for the oidc provider of the combined service, called back to the clickthrough's name
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.OidcRoleProviderId,
+            AccessServiceId = dbFixture.CombinedAccessId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+
+        const string code = nameof(AccessService_OAuth2Callback_ReturnsError_IfCallbackNameNotProviderOrService);
+
+        // Act
+        var response = await httpClient.GetAsync(
+            $"/access/99/{DatabaseFixture.ClickthroughService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        (await dbContext.SessionUsers.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task AccessService_Oidc_RecordsRoleProviderOnStateToken()
     {
         // Arrange
@@ -528,9 +611,10 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             $"/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.OidcService}?origin={httpClient.BaseAddress}";
         string? state = null;
         A.CallTo(() => AuthClient.GetAuthLoginUrl(A<OidcConfiguration>._,
-                A<AccessService>.That.Matches(a => a.Name == DatabaseFixture.CombinedService), A<string>._,
+                A<Uri>.That.Matches(u => u.AbsolutePath == $"/access/99/{DatabaseFixture.OidcService}/oauth2/callback"),
+                A<string>._,
                 A<CancellationToken>._))
-            .Invokes((OidcConfiguration _, AccessService _, string s, CancellationToken _) => state = s)
+            .Invokes((OidcConfiguration _, Uri _, string s, CancellationToken _) => state = s)
             .Returns(new Uri("http://sample.idp/authorize"));
 
         // Act
@@ -540,6 +624,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var token = await dbContext.RoleProvisionTokens.AsNoTracking().SingleAsync(t => t.Id == state);
         token.RoleProviderId.Should().Be(dbFixture.OidcRoleProviderId);
+        token.AccessServiceId.Should().Be(dbFixture.CombinedAccessId);
     }
 
     [Fact]
@@ -574,9 +659,9 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         await dbContext.RoleProvisionTokens.AddAsync(stateToken);
         await dbContext.SaveChangesAsync();
         const string code = nameof(AccessService_OAuth2Callback_UsesStateTokenRoleProvider_IfServiceOffersSeveralOidc);
-        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                 A<CancellationToken>._))
-            .ReturnsLazily((OidcConfiguration c, AccessService _, string _, CancellationToken _) =>
+            .ReturnsLazily((OidcConfiguration c, Uri _, string _, CancellationToken _) =>
                 new List<string> { $"{c.ClientId}-role" });
 
         // Act
@@ -612,7 +697,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         await AssertCloseWindow(response);
-        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
             A<CancellationToken>._)).MustNotHaveHappened();
         (await dbContext.SessionUsers.AnyAsync()).Should().BeFalse();
     }
@@ -686,7 +771,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             nameof(AccessService_OAuth2Callback_RendersSignificantGestureView_WithRoleProvisionToken_IfDifferentHost);
         var path = $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
             
@@ -713,7 +798,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             nameof(AccessService_OAuth2Callback_RendersSignificantGestureView_WithRoleProvisionToken_IfDifferentHost);
         var path = $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
             
@@ -750,7 +835,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         const string code = nameof(AccessService_OAuth2Callback_CreatesSessionAndSetsCookie_IfSameHost);
         var path = $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
             
@@ -790,7 +875,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         const string code = nameof(AccessService_Oidc_RendersWindowClose_IfSameHost);
         var path = $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}";
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
             
@@ -1298,7 +1383,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         await dbContext.SaveChangesAsync();
         const string code = nameof(AccessService_OAuth2Callback_ReplacesOnlyOidcRolesOfExistingSession);
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
 
@@ -1556,7 +1641,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         await dbContext.SaveChangesAsync();
         const string code = nameof(AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession);
         A.CallTo(() =>
-                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))
             .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
 

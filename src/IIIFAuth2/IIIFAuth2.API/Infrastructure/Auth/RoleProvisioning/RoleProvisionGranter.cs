@@ -64,7 +64,7 @@ public class RoleProvisionGranter
         string origin, IInteractiveProviderConfiguration configuration, CancellationToken cancellationToken)
     {
         var expiringToken =
-            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, roleProviderId,
+            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, roleProviderId, null,
                 cancellationToken);
         var relativePath = urlPathProvider.GetGesturePostbackRelativePath(customerId);
         var gestureModel = new SignificantGestureModel(

@@ -89,7 +89,8 @@ public class RoleProviderService
             {
                 // For OIDC the initial request needs to head off to identity provider first
                 var oidcResult = await oidcRoleProviderHandler.InitiateLoginRequest(customerId, requestOrigin,
-                    accessService, providerId, providerConfiguration, cancellationToken);
+                    accessService, providerId, urlPathProvider.GetOAuthCallbackPath(customerId, roleProvider.Name),
+                    providerConfiguration, cancellationToken);
                 return oidcResult;
             }
             case RoleProviderType.IpRestriction:
@@ -110,18 +111,26 @@ public class RoleProviderService
         }
     }
 
-    public async Task<HandleRoleProvisionResponse?> HandleOidcCallback(int customerId, string accessServiceName,
+    /// <summary>
+    /// Handle the callback from an identity provider. <paramref name="callbackName"/> is the role-provider's name, or
+    /// for callbacks registered before they were per role-provider, the name of an access service offering it.
+    /// Returns null if the access service isn't found
+    /// </summary>
+    public async Task<HandleRoleProvisionResponse?> HandleOidcCallback(int customerId, string callbackName,
         string roleProvisionToken, string authCode, CancellationToken cancellationToken = default)
     {
-        var accessService = await GetAccessServices(customerId, accessServiceName);
-        if (accessService == null) return null;
-
-        // Use the provider login was started with. Tokens issued before this was recorded have none, the service's
-        // only OIDC provider is used for those
+        // The token records the provider and service sign-in started with. Tokens issued before they were recorded
+        // came to a per-service callback, so the service is named and its only OIDC provider is used
         var token = await dbContext.RoleProvisionTokens.AsNoTracking()
             .Where(t => t.Id == roleProvisionToken && t.Customer == customerId)
-            .Select(t => new { t.RoleProviderId, t.Origin })
+            .Select(t => new { t.RoleProviderId, t.AccessServiceId, t.Origin })
             .SingleOrDefaultAsync(cancellationToken);
+        var accessService = token?.AccessServiceId == null
+            ? await GetAccessServices(customerId, callbackName)
+            : (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
+            .SingleOrDefault(s => s.Id == token.AccessServiceId);
+        if (accessService == null) return null;
+
         var tokenProviderId = token?.RoleProviderId;
         var oidcProviders = GetProviderConfigurationsForHost(accessService)
             .Where(p => p.Configuration is OidcConfiguration)
@@ -135,8 +144,19 @@ public class RoleProviderService
             return HandleRoleProvisionResponse.Error("Auth code invalid");
         }
 
-        var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvider.Id, roleProvisionToken, authCode,
-            accessService, providerConfiguration, cancellationToken);
+        // The IdP calls back to the URL sign-in started with: the provider's, or a legacy one of a service offering it
+        if (!callbackName.Equals(roleProvider.Name, StringComparison.OrdinalIgnoreCase) &&
+            !callbackName.Equals(accessService.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("OIDC callback '{CallbackName}' doesn't match RoleProvider {RoleProviderId} or AccessService {AccessServiceId}",
+                callbackName, roleProvider.Id, accessService.Id);
+            return HandleRoleProvisionResponse.Error("Auth code invalid");
+        }
+
+        // The token exchange must send the redirect_uri the login used, which is the URL called back
+        var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvider.Id, roleProvisionToken,
+            authCode, urlPathProvider.GetOAuthCallbackPath(customerId, callbackName), providerConfiguration,
+            cancellationToken);
         return token == null ? result : ReturnToSteps(accessService, result, new Uri(token.Origin));
     }
 

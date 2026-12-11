@@ -64,7 +64,7 @@ Opening an access service with one provider behaves as before. Opening one with 
 
 If the service picked for an asset offers more providers than the asset needs, and the asset needs only one, `/services/` outputs the service with that provider's path as its `id` (e.g. `/access/2/sign-in/entra`), so the user goes straight to that provider rather than choosing between routes that won't work for the asset.
 
-The OAuth2 callback is per access service, `/access/{customerId}/{name}/oauth2/callback`, so each access service offering an Oidc provider needs its callback URL registered with that identity provider. The provider sign-in started with is recorded on the role provision token, so a service can offer several Oidc providers.
+The OAuth2 callback is per role provider, `/access/{customerId}/{roleProviderName}/oauth2/callback`, so each Oidc provider needs one callback URL registered with its identity provider, whichever access services offer it. Renaming an Oidc provider changes its callback URL. The provider and access service sign-in started with are recorded on the role provision token. Callbacks registered before this, per access service (`/access/{customerId}/{accessServiceName}/oauth2/callback`), still work for any service offering the provider. Role providers created by the migration that added provider names were named after the service they were the only provider of, so for those the URL is unchanged.
 
 ## Probe and VerifyAccess requests
 
@@ -180,7 +180,7 @@ The following appSetting configuration values are supported:
 | Auth__RefreshThreshold             | UserSession expiry not refreshed if LastChecked within this number of secs                                            | 120                                             |
 | Auth__JwksTtl                      | How long to cache results of JWKS calls for, in secs                                                                  | 600                                             |
 | GesturePathTemplateForDomain       | Dictionary that allows control of domain-specific significant gesture paths. `{customerId}` replaced.                 |                                                 |
-| OAuthCallbackPathTemplateForDomain | Dictionary that allows control of domain-specific oauth2 callback paths. `{customerId}` + `{accessService}` replaced. |                                                 |
+| OAuthCallbackPathTemplateForDomain | Dictionary that allows control of domain-specific oauth2 callback paths. `{customerId}` + `{accessService}` replaced, `{accessService}` is the role provider name. |                                                 |
 | KnownNetworks                      | Comma separated CIDR ranges of proxies that `x-forwarded-*` headers are accepted from. See note below.                | `"AllNetworks"`                                 |
 | ForwardLimit                       | Maximum number of entries in `x-forwarded-*` headers that are processed (rightmost first). See note below.            | 2                                               |
 | UseGenericLocationWording          | If `true`, IpRestriction wording always uses generic "permitted locations" text, ignoring `locationPhrase`            | `false`                                         |

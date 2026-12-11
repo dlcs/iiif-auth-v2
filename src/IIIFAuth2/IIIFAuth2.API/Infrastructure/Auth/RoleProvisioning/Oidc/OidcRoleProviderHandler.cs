@@ -33,20 +33,20 @@ public class OidcRoleProviderHandler
     }
 
     /// <summary>
-    /// Generate redirect link to send user to idp. The role-provider is recorded on the state token so the callback
-    /// uses the same provider
+    /// Generate redirect link to send user to idp. The role-provider and access service are recorded on the state token
+    /// so the callback uses the same provider and returns to the same service
     /// </summary>
     public async Task<HandleRoleProvisionResponse> InitiateLoginRequest(int customerId, Uri requestOrigin,
-        AccessService accessService, Guid roleProviderId, IProviderConfiguration providerConfiguration,
+        AccessService accessService, Guid roleProviderId, Uri callbackUrl, IProviderConfiguration providerConfiguration,
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<OidcConfiguration>();
         ValidateProviderIsSupported(configuration);
 
         var roleProvisionTokenId = await sessionManagementService.CreateRoleProvisionToken(customerId,
-            Array.Empty<string>(), requestOrigin.ToString(), roleProviderId, cancellationToken);
+            Array.Empty<string>(), requestOrigin.ToString(), roleProviderId, accessService.Id, cancellationToken);
         
-        var loginUrl = await auth0Client.GetAuthLoginUrl(configuration, accessService, roleProvisionTokenId, cancellationToken);
+        var loginUrl = await auth0Client.GetAuthLoginUrl(configuration, callbackUrl, roleProvisionTokenId, cancellationToken);
         return HandleRoleProvisionResponse.Redirect(loginUrl);
     }
 
@@ -54,12 +54,12 @@ public class OidcRoleProviderHandler
     /// Handle callback from idp, validate roleProvisionToken, exchange authCode for jwt + calculate DLCS roles
     /// </summary>
     public async Task<HandleRoleProvisionResponse> HandleLoginCallback(int customerId, Guid roleProviderId, string roleProvisionToken,
-        string authCode, AccessService accessService, IProviderConfiguration providerConfiguration,
+        string authCode, Uri callbackUrl, IProviderConfiguration providerConfiguration,
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<OidcConfiguration>();
         ValidateProviderIsSupported(configuration);
-        await EnsureSecrets(configuration, accessService.Id);
+        await EnsureSecrets(configuration, roleProviderId);
 
         // Validate the roleProviderToken is valid and hasn't been used
         var validateTokenResult =
@@ -75,7 +75,7 @@ public class OidcRoleProviderHandler
         var requestUri = new Uri(validateTokenResult.Value!.Origin);
 
         // Get DLCS roles from authcode
-        var roles = await auth0Client.GetDlcsRolesForCode(configuration, accessService, authCode, cancellationToken);
+        var roles = await auth0Client.GetDlcsRolesForCode(configuration, callbackUrl, authCode, cancellationToken);
 
         if (roles.IsNullOrEmpty()) return HandleRoleProvisionResponse.Error("Unable to get DLCS roles for user");
 
@@ -92,7 +92,7 @@ public class OidcRoleProviderHandler
         }
     }
 
-    private async Task EnsureSecrets(OidcConfiguration configuration, Guid accessServiceId)
+    private async Task EnsureSecrets(OidcConfiguration configuration, Guid roleProviderId)
     {
         // Note that this isn't an arn, it's just a prefix on the secretsmanager name
         const string secretsManagerPrefix = "secretsmanager:";
@@ -101,21 +101,21 @@ public class OidcRoleProviderHandler
             try
             {
                 var secretName = configuration.ClientSecret[secretsManagerPrefix.Length..];
-                logger.LogDebug("Fetching secretsmanager secret {SecretName} for {AccessService}", secretName,
-                    accessServiceId);
+                logger.LogDebug("Fetching secretsmanager secret {SecretName} for {RoleProvider}", secretName,
+                    roleProviderId);
                 var secretsJson = await secretsManagerCache.GetSecretString(secretName);
                 var secret = JsonSerializer.Deserialize<Secrets>(secretsJson, Options);
                 configuration.ClientSecret = secret?.ClientSecret ?? string.Empty;
 
                 if (string.IsNullOrWhiteSpace(configuration.ClientSecret))
                 {
-                    logger.LogWarning("Fetched secretsmanager secret {SecretName} for {AccessService} but got no value",
-                        secretName, accessServiceId);
+                    logger.LogWarning("Fetched secretsmanager secret {SecretName} for {RoleProvider} but got no value",
+                        secretName, roleProviderId);
                 }
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Error fetching secret for {AccessService}", accessServiceId);
+                logger.LogError(ex, "Error fetching secret for {RoleProvider}", roleProviderId);
             }
         }
     }

@@ -15,24 +15,21 @@ namespace IIIFAuth2.API.Tests.Infrastructure.Auth.RoleProvisioning.Oidc;
 public class OAuthClientTests
 {
     private readonly OAuthClient sut;
-    private readonly IUrlPathProvider urlPathProvider;
     private readonly IJwtTokenHandler jwtTokenHandler;
     private readonly ControllableHttpMessageHandler messageHandler;
 
     public const string EntraDomain = "https://login.microsoftonline.com/bc970ba1-ef24-4df6-9e2e-1e94873f345a";
     public const string Auth0Domain = "https://dlcs-dev.uk.auth0.com";
+    private static readonly Uri CallbackUrl = new("http://test.example/callback");
 
     public OAuthClientTests()
     {
-        urlPathProvider = A.Fake<IUrlPathProvider>();
-        A.CallTo(() => urlPathProvider.GetAccessServiceOAuthCallbackPath(A<AccessService>._))
-            .Returns(new Uri("http://test.example/callback"));
         jwtTokenHandler = A.Fake<IJwtTokenHandler>();
         var claimsConverter1 = new ClaimsConverter(new NullLogger<ClaimsConverter>());
 
         messageHandler = new ControllableHttpMessageHandler();
 
-        sut = new OAuthClient(urlPathProvider, new HttpClient(messageHandler), jwtTokenHandler, claimsConverter1,
+        sut = new OAuthClient(new HttpClient(messageHandler), jwtTokenHandler, claimsConverter1,
             new NullLogger<OAuthClient>());
 
     }
@@ -50,7 +47,6 @@ public class OAuthClientTests
     public async Task GetAuthLoginUrl_Correct_NullOrEmptyAdditionalScopes(string domain, string authorizeEndpoint, string tokenEndpoint, string jwks, string provider, string? scopes)
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -64,7 +60,7 @@ public class OAuthClientTests
         var expected = new Uri($"{authorizeEndpoint}?client_id=test-id&redirect_uri=http%3A%2F%2Ftest.example%2Fcallback&response_type=code&state=foo&scope=openid");
 
         // Act
-        var actual = await sut.GetAuthLoginUrl(authConfig, accessService, "foo", CancellationToken.None);
+        var actual = await sut.GetAuthLoginUrl(authConfig, CallbackUrl, "foo", CancellationToken.None);
 
         // Assert
         actual.Should().BeEquivalentTo(expected);
@@ -93,7 +89,6 @@ public class OAuthClientTests
     public async Task GetAuthLoginUrl_Throws_WhenAuthorizationEndpointMissing()
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = "https://dlcs-dev.uk.auth0.com",
@@ -107,7 +102,7 @@ public class OAuthClientTests
         messageHandler.SetResponse(metadataMissingAuthEndpoint);
 
         // Act
-        var act = () => sut.GetAuthLoginUrl(authConfig, accessService, "foo", CancellationToken.None);
+        var act = () => sut.GetAuthLoginUrl(authConfig, CallbackUrl, "foo", CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>()
@@ -119,7 +114,6 @@ public class OAuthClientTests
     public async Task GetAuthLoginUrl_Correct_AdditionalScopes(string domain, string authorizeEndpoint, string tokenEndpoint, string jwks, string provider)
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -127,8 +121,6 @@ public class OAuthClientTests
             Scopes = "scope1,scope2,",
             Provider = provider
         };
-        A.CallTo(() => urlPathProvider.GetAccessServiceOAuthCallbackPath(accessService))
-            .Returns(new Uri("http://test.example/callback"));
         var metadata = GetMetadataJson(authorizeEndpoint, tokenEndpoint, domain.TrimEnd('/') + "/", jwks);
         messageHandler.SetResponse(messageHandler.GetResponseMessage(metadata, HttpStatusCode.OK));
         var expected =
@@ -136,7 +128,7 @@ public class OAuthClientTests
                 $"{authorizeEndpoint}?client_id=test-id&redirect_uri=http%3A%2F%2Ftest.example%2Fcallback&response_type=code&state=foo&scope=openid scope1 scope2");
 
         // Act
-        var actual = await sut.GetAuthLoginUrl(authConfig, accessService, "foo", CancellationToken.None);
+        var actual = await sut.GetAuthLoginUrl(authConfig, CallbackUrl, "foo", CancellationToken.None);
 
         // Assert
         actual.Should().BeEquivalentTo(expected);
@@ -155,7 +147,6 @@ public class OAuthClientTests
     public async Task GetDlcsRolesForCode_MakesCorrectTokenExchangeRequest(string domain, string authorizeEndpoint, string tokenEndpoint, string provider)
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -171,7 +162,7 @@ public class OAuthClientTests
         const string expectedData = "grant_type=authorization_code&client_id=test-id&client_secret=test-secret&code=12345&redirect_uri=http%3A%2F%2Ftest.example%2Fcallback";
         
         // Act
-        await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
         
         // Assert
         var formData = await request?.Content?.ReadAsStringAsync()!;
@@ -186,7 +177,6 @@ public class OAuthClientTests
     public async Task GetDlcsRolesForCode_ReturnsEmptyList_IfTokenExchangeFails(string domain, string authorizeEndpoint, string tokenEndpoint, string provider)
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -199,7 +189,7 @@ public class OAuthClientTests
         messageHandler.SetResponse(new HttpResponseMessage(HttpStatusCode.Forbidden));
         
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
         
         // Assert
         messageHandler.CallsMade.Should().Contain(p => p == tokenEndpoint);
@@ -210,7 +200,6 @@ public class OAuthClientTests
     public async Task GetDlcsRolesForCode_ReturnsEmpty_WhenTokenRequestThrows()
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = EntraDomain,
@@ -233,7 +222,7 @@ public class OAuthClientTests
         });
 
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
 
         // Assert
         actual.Should().BeEmpty();
@@ -248,7 +237,6 @@ public class OAuthClientTests
     {
         // Arrange
         const string idToken = "my-id-token";
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -273,7 +261,7 @@ public class OAuthClientTests
             .Returns(Task.FromResult<ClaimsPrincipal?>(new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("sub", "1") }))));        
 
         // Act
-        await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
 
         // Assert
         messageHandler.CallsMade.Should().Contain(tokenEndpoint);
@@ -286,7 +274,6 @@ public class OAuthClientTests
     {
         // Arrange
         const string idToken = "my-id-token";
-        var accessService = new AccessService();
         const string claimType = "http://test.claim";
         var authConfig = new OidcConfiguration
         {
@@ -309,7 +296,7 @@ public class OAuthClientTests
         messageHandler.SetResponse(new HttpResponseMessage(HttpStatusCode.OK));
         
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
         
         // Assert
         actual.Should().BeEmpty();
@@ -321,7 +308,6 @@ public class OAuthClientTests
     {
         // Arrange
         const string idToken = "my-id-token";
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = domain,
@@ -342,7 +328,7 @@ public class OAuthClientTests
         messageHandler.SetResponse(new HttpResponseMessage(HttpStatusCode.OK));
         
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
         
         // Assert
         actual.Should().BeEmpty();
@@ -352,7 +338,6 @@ public class OAuthClientTests
     public async Task GetDlcsRolesForCode_ReturnsEmpty_WhenMetadataFetchThrows()
     {
         // Arrange
-        var accessService = new AccessService();
         var authConfig = new OidcConfiguration
         {
             Domain = EntraDomain,
@@ -363,7 +348,7 @@ public class OAuthClientTests
         messageHandler.RegisterCallback(_ => throw new HttpRequestException("metadata fail"));
 
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
 
         // Assert
         actual.Should().BeEmpty();
@@ -375,7 +360,6 @@ public class OAuthClientTests
     {
         // Arrange
         const string idToken = "my-id-token";
-        var accessService = new AccessService();
         const string claimType = "http://test.claim";
         var mappedRoles = new[] { "https://test/role" };
         var authConfig = new OidcConfiguration
@@ -402,7 +386,7 @@ public class OAuthClientTests
         messageHandler.SetResponse(httpResponseMessage);
         
         // Act
-        var actual = await sut.GetDlcsRolesForCode(authConfig, accessService, "12345", CancellationToken.None);
+        var actual = await sut.GetDlcsRolesForCode(authConfig, CallbackUrl, "12345", CancellationToken.None);
 
         // Assert
         actual.Should().Contain(mappedRoles[0]);

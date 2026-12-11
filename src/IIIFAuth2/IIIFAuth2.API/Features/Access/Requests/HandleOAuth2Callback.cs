@@ -9,14 +9,15 @@ namespace IIIFAuth2.API.Features.Access.Requests;
 public class HandleOAuth2Callback : IRequest<HandleRoleProvisionResponse?>
 {
     public int CustomerId { get; }
-    public string AccessServiceName { get; }
+    /// <summary>Role-provider name, or a legacy access service name</summary>
+    public string CallbackName { get; }
     public string Code { get; }
     public string RoleProvisionToken { get; }
 
-    public HandleOAuth2Callback(int customerId, string accessServiceName, string code, string roleProvisionToken)
+    public HandleOAuth2Callback(int customerId, string callbackName, string code, string roleProvisionToken)
     {
         CustomerId = customerId;
-        AccessServiceName = accessServiceName;
+        CallbackName = callbackName;
         Code = code;
         RoleProvisionToken = roleProvisionToken;
     }
@@ -34,7 +35,7 @@ public class HandleOAuth2CallbackHandler : IRequestHandler<HandleOAuth2Callback,
     public async Task<HandleRoleProvisionResponse?> Handle(HandleOAuth2Callback request,
         CancellationToken cancellationToken)
     {
-        var handled = await roleProviderService.HandleOidcCallback(request.CustomerId, request.AccessServiceName,
+        var handled = await roleProviderService.HandleOidcCallback(request.CustomerId, request.CallbackName,
             request.RoleProvisionToken, request.Code, cancellationToken);
         return handled;
     }

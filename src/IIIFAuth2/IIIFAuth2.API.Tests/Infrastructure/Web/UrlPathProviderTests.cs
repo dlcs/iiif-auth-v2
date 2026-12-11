@@ -87,45 +87,43 @@ public class UrlPathProviderTests
     }
 
     [Fact]
-    public void GetAccessServiceOAuthCallbackPath_HandlesNoConfiguredDefault()
+    public void GetOAuthCallbackPath_HandlesNoConfiguredDefault()
     {
         // Arrange
         var templates = new Dictionary<string, string>
         {
             [OtherHost] = "/access/specific-host"
         };
-        var accessService = new AccessService { Customer = 99, Name = "ghosts" };
         var expected = new Uri("https://dlcs.test.example/access/99/ghosts/oauth2/callback");
         var sut = GetSut(CurrentHost, settings => settings.OAuthCallbackPathTemplateForDomain = templates);
         
         // Act
-        var result = sut.GetAccessServiceOAuthCallbackPath(accessService);
+        var result = sut.GetOAuthCallbackPath(99, "ghosts");
         
         // Asset
         result.Should().BeEquivalentTo(expected);
     }
     
     [Fact]
-    public void GetAccessServiceOAuthCallbackPath_HandlesNoConfiguredDefault_WithBaseBase()
+    public void GetOAuthCallbackPath_HandlesNoConfiguredDefault_WithBaseBase()
     {
         // Arrange
         var templates = new Dictionary<string, string>
         {
             [OtherHost] = "/access/specific-host"
         };
-        var accessService = new AccessService { Customer = 99, Name = "ghosts" };
         var expected = new Uri("https://dlcs.test.example/auth/v2/access/99/ghosts/oauth2/callback");
         var sut = GetSut(CurrentHost, settings => settings.OAuthCallbackPathTemplateForDomain = templates, "auth/v2/");
         
         // Act
-        var result = sut.GetAccessServiceOAuthCallbackPath(accessService);
+        var result = sut.GetOAuthCallbackPath(99, "ghosts");
         
         // Asset
         result.Should().BeEquivalentTo(expected);
     }
     
     [Fact]
-    public void GetAccessServiceOAuthCallbackPath_UsesConfiguredDefault()
+    public void GetOAuthCallbackPath_UsesConfiguredDefault()
     {
         // Arrange
         var templates = new Dictionary<string, string>
@@ -133,19 +131,18 @@ public class UrlPathProviderTests
             ["Default"] = "/access/other",
             [OtherHost] = "/access/specific-host"
         };
-        var accessService = new AccessService { Customer = 99, Name = "ghosts" };
         var expected = new Uri("https://dlcs.test.example/access/other");
         var sut = GetSut(CurrentHost, settings => settings.OAuthCallbackPathTemplateForDomain = templates, "auth/v2/");
         
         // Act
-        var result = sut.GetAccessServiceOAuthCallbackPath(accessService);
+        var result = sut.GetOAuthCallbackPath(99, "ghosts");
         
         // Asset
         result.Should().BeEquivalentTo(expected);
     }
     
     [Fact]
-    public void GetAccessServiceOAuthCallbackPath_UsesSpecifiedHost_IfFound()
+    public void GetOAuthCallbackPath_UsesSpecifiedHost_IfFound()
     {
         // Arrange
         var templates = new Dictionary<string, string>
@@ -153,12 +150,11 @@ public class UrlPathProviderTests
             ["Default"] = "/access/other",
             [CurrentHost] = "/{customerId}/callback/{accessService}"
         };
-        var accessService = new AccessService { Customer = 99, Name = "ghosts" };
         var expected = new Uri("https://dlcs.test.example/99/callback/ghosts");
         var sut = GetSut(CurrentHost, settings => settings.OAuthCallbackPathTemplateForDomain = templates, "auth/v2/");
         
         // Act
-        var result = sut.GetAccessServiceOAuthCallbackPath(accessService);
+        var result = sut.GetOAuthCallbackPath(99, "ghosts");
         
         // Asset
         result.Should().BeEquivalentTo(expected);
