@@ -1391,6 +1391,31 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task Logout_CombinedService_RemovesEveryProvidersGrants_KeepingOthers()
+    {
+        // Arrange - signed in + appointment (both offered by the combined service), clickthrough (not offered)
+        var appointment =
+            await CreateAppointment(nameof(Logout_CombinedService_RemovesEveryProvidersGrants_KeepingOthers));
+        var existing = await CreateGrantedSession(new()
+        {
+            [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri],
+            [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri],
+        }, appointment.Id);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.AllRequiredService}/logout", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments).SingleAsync();
+        session.Expires.Should().BeAfter(DateTime.UtcNow);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.ClickthroughRoleUri);
+        session.ProviderRoles.Keys.Should().BeEquivalentTo([dbFixture.ClickthroughRoleProviderId]);
+        session.SessionAppointments.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Logout_ExpiresSession_AndCookie_IfNothingLeft()
     {
         // Arrange
