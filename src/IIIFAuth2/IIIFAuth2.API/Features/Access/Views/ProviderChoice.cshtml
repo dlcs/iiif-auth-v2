@@ -18,7 +18,13 @@
         }
         else
         {
-            <li><a href="@option.Uri">@option.Label</a></li>
+            <li>
+                @foreach (var paragraph in option.Terms ?? [])
+                {
+                    <p class="terms">@paragraph</p>
+                }
+                <a href="@option.Uri">@option.Label</a>
+            </li>
         }
     }
 </ol>

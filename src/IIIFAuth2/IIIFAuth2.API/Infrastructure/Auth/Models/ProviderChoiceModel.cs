@@ -11,4 +11,5 @@ public record ProviderChoiceModel(string Title, IReadOnlyList<ProviderChoiceOpti
 /// <param name="Label">Text of link, e.g. "Sign in"</param>
 /// <param name="Uri">Access service uri, with provider and origin</param>
 /// <param name="Done">Whether the user's session already has this provider's roles or appointments</param>
-public record ProviderChoiceOption(string Label, Uri Uri, bool Done = false);
+/// <param name="Terms">For a clickthrough step, paragraphs of the terms accepted by completing it</param>
+public record ProviderChoiceOption(string Label, Uri Uri, bool Done = false, IReadOnlyList<string>? Terms = null);

@@ -1521,9 +1521,9 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     private async Task<SessionUser> CreateGrantedSession(Dictionary<Guid, List<string>> providerRoles,
-        Guid? appointmentId = null)
+        Guid? appointmentId = null, int customer = DatabaseFixture.Customer)
     {
-        var session = await CreateSession([], appointmentId);
+        var session = await CreateSession([], appointmentId, customer: customer);
         await using var context = dbFixture.CreateNewAuthServiceContext();
         var tracked = await context.SessionUsers.SingleAsync(s => s.Id == session.Id);
         foreach (var (providerId, roles) in providerRoles) tracked.SetProviderRoles(providerId, roles);
@@ -1538,6 +1538,107 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>();
+    }
+
+    [Fact]
+    public async Task AccessService_Steps_ClickthroughStepShowsTermsOfItsOwnService()
+    {
+        // Arrange
+        await AddClickthroughAndOidc(9403);
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/9403/click-and-oidc?origin={httpClient.BaseAddress}");
+
+        // Assert - HTML stripped from the note, steps ordered by provider name
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        var steps = document.QuerySelectorAll("ol>li").ToList();
+        steps.Should().HaveCount(2);
+        steps[0].QuerySelectorAll("p.terms").Select(p => p.TextContent).Should()
+            .Equal("Terms heading", "Agree to these terms & conditions");
+        steps[0].QuerySelector("a")!.TextContent.Should().Be("Accept and open");
+        steps[1].QuerySelector("a")!.TextContent.Should().Be(RoleProviderService.DefaultSignInLabel);
+    }
+
+    [Fact]
+    public async Task AccessService_Steps_ClickthroughStep_GrantsRoles_AndReturnsToSteps()
+    {
+        // Arrange
+        var (clickthroughId, _) = await AddClickthroughAndOidc(9404);
+
+        // Act
+        var response =
+            await httpClient.GetAsync($"/access/9404/click-and-oidc/click?origin={httpClient.BaseAddress}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.AbsolutePath.Should().Be("/auth/v2/access/9404/click-and-oidc");
+        response.Headers.Should().ContainKey("Set-Cookie");
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.Customer == 9404);
+        session.ProviderRoles[clickthroughId].Should().Equal("http://dlcs.test/9404/click");
+    }
+
+    [Fact]
+    public async Task AccessService_Steps_ClosesWindow_IfClickthroughAndSignInDone()
+    {
+        // Arrange
+        var (clickthroughId, oidcId) = await AddClickthroughAndOidc(9405);
+        var session = await CreateGrantedSession(new()
+        {
+            [clickthroughId] = ["http://dlcs.test/9405/click"], [oidcId] = ["http://dlcs.test/9405/oidc"]
+        }, customer: 9405);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/9405/click-and-oidc?origin={httpClient.BaseAddress}", session.CookieId, 9405);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
+    }
+
+    /// <summary>
+    /// Clickthrough "click" with its own service carrying the terms, Oidc "oidc", and service "click-and-oidc"
+    /// offering both. Customer specific to the test as records are cached
+    /// </summary>
+    private async Task<(Guid ClickthroughId, Guid OidcId)> AddClickthroughAndOidc(int customer)
+    {
+        var clickthrough = new RoleProvider
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "click",
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new ClickthroughConfiguration
+                    { Config = RoleProviderType.Clickthrough, GestureMessage = "Not shown, the service has terms" }
+            }
+        };
+        var oidc = new RoleProvider
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "oidc",
+            Configuration = new RoleProviderConfiguration
+            {
+                [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration { Config = RoleProviderType.Oidc }
+            }
+        };
+        await dbContext.AccessServices.AddRangeAsync(
+            new AccessService
+            {
+                Id = Guid.NewGuid(), Customer = customer, Name = "click", Profile = AccessServiceProfiles.Active,
+                Heading = new LanguageMap("en", "Terms heading"),
+                Note = new LanguageMap("en", "<p>Agree to <b>these</b> terms &amp; conditions</p>"),
+                ConfirmLabel = new LanguageMap("en", "Accept and open"),
+                RoleProviders = [clickthrough]
+            },
+            new AccessService
+            {
+                Id = Guid.NewGuid(), Customer = customer, Name = "click-and-oidc",
+                Profile = AccessServiceProfiles.Active, RoleProviders = [clickthrough, oidc]
+            });
+        await dbContext.Roles.AddRangeAsync(
+            new Role { Id = $"http://dlcs.test/{customer}/click", Customer = customer, Name = "click", RoleProviderId = clickthrough.Id },
+            new Role { Id = $"http://dlcs.test/{customer}/oidc", Customer = customer, Name = "oidc", RoleProviderId = oidc.Id });
+        await dbContext.SaveChangesAsync();
+        return (clickthrough.Id, oidc.Id);
     }
 
     [Fact]
@@ -1665,10 +1766,11 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     private string AllRequiredPath() =>
         $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}";
 
-    private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId)
+    private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId,
+        int customer = DatabaseFixture.Customer)
     {
         var request = new HttpRequestMessage(method, path);
-        request.Headers.Add("Cookie", $"dlcs-auth2-99=id={cookieId};");
+        request.Headers.Add("Cookie", $"dlcs-auth2-{customer}=id={cookieId};");
         return httpClient.SendAsync(request);
     }
 
@@ -1707,12 +1809,12 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     private async Task<SessionUser> CreateSession(List<string> roles, Guid? appointmentId = null,
-        DateTime? expires = null)
+        DateTime? expires = null, int customer = DatabaseFixture.Customer)
     {
         var session = new SessionUser
         {
             Id = Guid.NewGuid(),
-            Customer = DatabaseFixture.Customer,
+            Customer = customer,
             CookieId = Guid.NewGuid().ToString(),
             AccessToken = Guid.NewGuid().ToString("N"),
             Origin = httpClient.BaseAddress!.ToString(),

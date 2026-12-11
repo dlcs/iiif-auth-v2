@@ -18,6 +18,7 @@ public class RoleProviderService
 {
     public const string DefaultSignInLabel = "Sign in";
     public const string DefaultAppointmentLabel = "Enter an appointment key";
+    public const string DefaultClickthroughLabel = "Accept the terms";
     public const string DefaultChoiceTitle = "Complete these steps to continue";
 
     private readonly AuthServicesContext dbContext;
@@ -227,9 +228,10 @@ public class RoleProviderService
             : result;
 
     /// <summary>
-    /// Offer a step per interactive provider, labelled and ordered by the access service's link to the provider. Only
-    /// Oidc and Appointment providers are steps (for now), others are logged and skipped. A step is marked done if the
-    /// current session has its roles or appointments, and once every step is done the request is handled
+    /// Offer a step per Oidc, Appointment or Clickthrough provider, labelled and ordered by the access service's link to
+    /// the provider. Others are logged and skipped. A clickthrough step shows the terms accepted by completing it. A
+    /// step is marked done if the current session has its roles or appointments, and once every step is done the
+    /// request is handled
     /// </summary>
     private async Task<HandleRoleProvisionResponse> GetProviderChoice(AccessService accessService,
         List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers, Uri requestOrigin,
@@ -239,15 +241,24 @@ public class RoleProviderService
             requestOrigin.ToString(), cancellationToken);
         var servicePath = urlPathProvider.GetAccessServicePath(accessService).ToString();
         var links = accessService.RoleProviderLinks.ToDictionary(l => l.RoleProviderId);
+        var customerServices =
+            (await dbContext.AccessServices.GetCachedCustomerRecords(accessService.Customer, CacheKeys.AccessService))
+            .ToList();
         var options = new List<ProviderChoiceOption>();
         foreach (var (roleProvider, configuration) in providers
                      .OrderBy(p => links.GetValueOrDefault(p.RoleProvider.Id)?.Ordinal ?? int.MaxValue)
                      .ThenBy(p => p.RoleProvider.Name, StringComparer.OrdinalIgnoreCase))
         {
+            // a clickthrough's terms are the wording of its own service, as a client shows them before opening it
+            var ownService = configuration is ClickthroughConfiguration
+                ? customerServices.FirstOrDefault(s => s.RoleProviders is [var only] && only.Id == roleProvider.Id)
+                : null;
             var defaultLabel = configuration switch
             {
                 OidcConfiguration oidc => oidc.GestureTitle ?? DefaultSignInLabel,
                 AppointmentConfiguration appointment => appointment.GestureTitle ?? DefaultAppointmentLabel,
+                ClickthroughConfiguration clickthrough => FirstValue(ownService?.ConfirmLabel) ??
+                                                          clickthrough.GestureTitle ?? DefaultClickthroughLabel,
                 _ => null
             };
             var label = defaultLabel == null
@@ -263,7 +274,10 @@ public class RoleProviderService
 
             var uri = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
                 $"{servicePath}/{Uri.EscapeDataString(roleProvider.Name)}", "origin", requestOrigin.ToString());
-            options.Add(new ProviderChoiceOption(label, new Uri(uri), doneProviders.Contains(roleProvider.Id)));
+            var terms = configuration is ClickthroughConfiguration clickthroughConfiguration
+                ? GetTerms(ownService, clickthroughConfiguration)
+                : [];
+            options.Add(new ProviderChoiceOption(label, new Uri(uri), doneProviders.Contains(roleProvider.Id), terms));
         }
 
         if (options.Count > 0 && options.All(o => o.Done))
@@ -272,6 +286,28 @@ public class RoleProviderService
         var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultChoiceTitle;
         return HandleRoleProvisionResponse.ProviderChoice(
             new ProviderChoiceModel(title, options));
+    }
+
+    private static string? FirstValue(IIIF.Presentation.V3.Strings.LanguageMap? map)
+        => map?.Values.FirstOrDefault()?.FirstOrDefault();
+
+    /// <summary>
+    /// The terms the user accepts by completing a clickthrough step: its own service's heading and note, else the
+    /// provider's gesture message. As plain text, the note can contain HTML set by the customer
+    /// </summary>
+    /// <remarks>shortcut: HTML is stripped rather than sanitised, render a safe subset if formatting is needed</remarks>
+    private static List<string> GetTerms(AccessService? ownService, ClickthroughConfiguration configuration)
+    {
+        var terms = new[] { FirstValue(ownService?.Heading), FirstValue(ownService?.Note) }
+            .OfType<string>()
+            .Select(t => System.Text.RegularExpressions.Regex.Replace(
+                System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(t, "<[^>]*>", " ")),
+                @"\s+", " ").Trim())
+            .Where(t => t.Length > 0)
+            .ToList();
+        if (terms.Count == 0 && !string.IsNullOrWhiteSpace(configuration.GestureMessage))
+            terms.Add(configuration.GestureMessage);
+        return terms;
     }
 
     private List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> GetProviderConfigurationsForHost(
