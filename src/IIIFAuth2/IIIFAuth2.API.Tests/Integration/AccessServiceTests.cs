@@ -1597,11 +1597,56 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         await AssertCloseWindow(response);
     }
 
+    [Fact]
+    public async Task AccessService_Steps_Rendered_IfOnlyOneProviderConfiguredForHost()
+    {
+        // Arrange - oidc configured only for another host, so opening clickthrough directly would loop back to itself
+        const int customer = 9406;
+        await AddClickthroughAndOidc(customer, oidcHost: "other.host");
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/{customer}/click-and-oidc?origin={httpClient.BaseAddress}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelectorAll("ol>li").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Logout_UsesDatabase_IfServiceNotInCache()
+    {
+        // Arrange - customer's services cached before "late" is added, e.g. created on another instance
+        const int customer = 9407;
+        var (clickthroughId, oidcId) = await AddClickthroughAndOidc(customer);
+        await httpClient.GetAsync($"/access/{customer}/click/logout");
+        await dbContext.AccessServices.AddAsync(new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customer, Name = "late", Profile = AccessServiceProfiles.Active,
+            RoleProviders = await dbContext.RoleProviders.Where(p => p.Customer == customer).ToListAsync()
+        });
+        await dbContext.SaveChangesAsync();
+        var session = await CreateGrantedSession(new()
+        {
+            [clickthroughId] = [$"http://dlcs.test/{customer}/click"], [oidcId] = [$"http://dlcs.test/{customer}/oidc"]
+        }, customer: customer);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get, $"/access/{customer}/late/logout", session.CookieId,
+            customer);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.Id == session.Id))
+            .Expires.Should().BeBefore(DateTime.UtcNow, "every provider's grants removed");
+    }
+
     /// <summary>
     /// Clickthrough "click" with its own service carrying the terms, Oidc "oidc", and service "click-and-oidc"
     /// offering both. Customer specific to the test as records are cached
     /// </summary>
-    private async Task<(Guid ClickthroughId, Guid OidcId)> AddClickthroughAndOidc(int customer)
+    private async Task<(Guid ClickthroughId, Guid OidcId)> AddClickthroughAndOidc(int customer,
+        string oidcHost = RoleProviderConfiguration.DefaultKey)
     {
         var clickthrough = new RoleProvider
         {
@@ -1617,7 +1662,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             Id = Guid.NewGuid(), Customer = customer, Name = "oidc",
             Configuration = new RoleProviderConfiguration
             {
-                [RoleProviderConfiguration.DefaultKey] = new OidcConfiguration { Config = RoleProviderType.Oidc }
+                [oidcHost] = new OidcConfiguration { Config = RoleProviderType.Oidc }
             }
         };
         await dbContext.AccessServices.AddRangeAsync(
@@ -1661,7 +1706,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_RequireAll_RendersStepsNotDone_IfNoSession()
+    public async Task AccessService_Steps_RendersStepsNotDone_IfNoSession()
     {
         // Act
         var response = await httpClient.GetAsync(AllRequiredPath());
@@ -1678,7 +1723,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_RequireAll_MarksStepDone_IfSessionHasProviderRole()
+    public async Task AccessService_Steps_MarksStepDone_IfSessionHasProviderRole()
     {
         // Arrange
         var session = await CreateGrantedSession(
@@ -1696,10 +1741,10 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_RequireAll_ClosesWindow_IfEveryStepDone()
+    public async Task AccessService_Steps_ClosesWindow_IfEveryStepDone()
     {
         // Arrange
-        var appointment = await CreateAppointment(nameof(AccessService_RequireAll_ClosesWindow_IfEveryStepDone));
+        var appointment = await CreateAppointment(nameof(AccessService_Steps_ClosesWindow_IfEveryStepDone));
         var session = await CreateGrantedSession(
             new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] }, appointment.Id);
 
@@ -1712,10 +1757,10 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AppointmentKey_RequireAll_RedirectsToSteps()
+    public async Task AppointmentKey_Steps_RedirectsToSteps()
     {
         // Arrange
-        var appointment = await CreateAppointment(nameof(AppointmentKey_RequireAll_RedirectsToSteps));
+        var appointment = await CreateAppointment(nameof(AppointmentKey_Steps_RedirectsToSteps));
 
         // Act
         var response = await PostAppointmentKey(DatabaseFixture.CombinedService, appointment.Token);
@@ -1730,11 +1775,11 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession()
+    public async Task AccessService_OAuth2Callback_Steps_RedirectsToSteps_KeepingSession()
     {
         // Arrange - appointment entered first, then signed in
         var appointment =
-            await CreateAppointment(nameof(AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession));
+            await CreateAppointment(nameof(AccessService_OAuth2Callback_Steps_RedirectsToSteps_KeepingSession));
         var existing = await CreateSession([], appointment.Id);
         var stateToken = new RoleProvisionToken
         {
@@ -1743,7 +1788,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         };
         await dbContext.RoleProvisionTokens.AddAsync(stateToken);
         await dbContext.SaveChangesAsync();
-        const string code = nameof(AccessService_OAuth2Callback_RequireAll_RedirectsToSteps_KeepingSession);
+        const string code = nameof(AccessService_OAuth2Callback_Steps_RedirectsToSteps_KeepingSession);
         A.CallTo(() =>
                 AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code,
                     A<CancellationToken>._))

@@ -67,6 +67,11 @@ public class RoleProviderService
                         p.RoleProvider.Name.Equals(roleProviderName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        // Steps whenever the service offers several, even if only one is configured for this host, as completing a
+        // step returns to the steps (opening that one provider directly would return to itself)
+        if (roleProviderName == null && accessService.RoleProviders.Count > 1 && providers.Count > 0)
+            return await GetProviderChoice(accessService, providers, requestOrigin, cancellationToken);
+
         switch (providers.Count)
         {
             case 0:
@@ -138,8 +143,7 @@ public class RoleProviderService
 
         var accessService = token.AccessServiceId == null
             ? await GetAccessServices(customerId, callbackName)
-            : (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .SingleOrDefault(s => s.Id == token.AccessServiceId);
+            : await AccessServiceLookup.GetById(dbContext, customerId, token.AccessServiceId.Value);
         if (accessService == null) return null;
 
         var tokenProviderId = token.RoleProviderId;
@@ -196,21 +200,8 @@ public class RoleProviderService
         return ReturnToSteps(accessService, result, requestOrigin);
     }
 
-    private async Task<AccessService?> GetAccessServices(int customerId, string accessServiceName)
-    {
-        var customerServices = await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService);
-
-        var accessService = customerServices
-            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
-        if (accessService != null) return accessService;
-
-        // Combined services are created by /services/, possibly on another instance whose cache this doesn't share
-        var lowerName = accessServiceName.ToLowerInvariant();
-        accessService = await dbContext.AccessServices.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Customer == customerId && s.Name.ToLower() == lowerName);
-        if (accessService != null) QueryCacheManager.ExpireTag(CacheKeys.Customer(customerId));
-        return accessService;
-    }
+    private Task<AccessService?> GetAccessServices(int customerId, string accessServiceName)
+        => AccessServiceLookup.GetByName(dbContext, customerId, accessServiceName);
 
     /// <summary>
     /// A step of a service requiring all its providers is done, return to the service's steps page (which closes the

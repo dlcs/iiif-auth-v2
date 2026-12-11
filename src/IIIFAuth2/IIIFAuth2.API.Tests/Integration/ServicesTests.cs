@@ -567,6 +567,42 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task GetServicesDescription_CreatesAtMostOneServicePerRequest()
+    {
+        const int customer = 9331;
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]), ("okta", ["okta"]));
+
+        var first = await GetServiceIds(customer, "entra%2Bappt,entra%2Bokta");
+        var second = await GetServiceIds(customer, "entra%2Bappt,entra%2Bokta");
+
+        first.Should().Equal(ServiceId(customer, "appt-and-entra"), ServiceId(customer, "entra"),
+            ServiceId(customer, "okta"));
+        second.Should().Equal(ServiceId(customer, "appt-and-entra"), ServiceId(customer, "entra-and-okta"));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_SkipsEntry_IfRoleUnknown()
+    {
+        const int customer = 9332;
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]));
+
+        var ids = await GetServiceIds(customer, "entra%2Bunknown,appt");
+
+        ids.Should().Equal(ServiceId(customer, "appt"));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_UsesFirstByName_IfServicesOfferSameProviders()
+    {
+        const int customer = 9333;
+        await AddProviderSet(customer, ("b-both", ["entra", "appt"]), ("a-both", ["entra", "appt"]));
+
+        var ids = await GetServiceIds(customer, "entra%2Bappt");
+
+        ids.Should().Equal(ServiceId(customer, "a-both"));
+    }
+
+    [Fact]
     public async Task GetServicesDescription_OrdersExternalThenInteractiveThenClickthrough()
     {
         const int customer = 9304;

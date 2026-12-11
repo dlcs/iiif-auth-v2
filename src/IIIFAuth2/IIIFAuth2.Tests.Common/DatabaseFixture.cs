@@ -43,7 +43,7 @@ public class DatabaseFixture : IAsyncLifetime
     public const string AppointmentGestureMessage = "Enter the key from your appointment confirmation";
     /// <summary>Offers both the oidc and appointment role-providers, so renders steps requiring both</summary>
     public const string CombinedService = "sign-in";
-    public const string CombinedServiceLabel = "Sign in or enter an appointment key";
+    public const string CombinedServiceLabel = "Sign in and enter an appointment key";
     public Guid CombinedAccessId;
 
     public DatabaseFixture()

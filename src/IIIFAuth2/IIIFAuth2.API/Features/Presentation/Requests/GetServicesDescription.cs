@@ -95,6 +95,7 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             .ToDictionary(p => p.Id,
                 p => p.Configuration.GetConfigurationOrDefault(RoleProviderConfiguration.DefaultKey)?.Config);
 
+        var canCreate = true;
         var external = new List<AccessService?>();
         var interactive = new List<AccessService?>();
         var clickthrough = new List<AccessService?>();
@@ -105,17 +106,20 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
                 .Select(r => roleProviderIds[r])
                 .Where(providerTypes.ContainsKey)
                 .ToList();
-            var providers = resolved.Distinct().ToList();
-            if (providers.Count == 0) continue;
+            if (resolved.Count != entry.Roles.Count)
+            {
+                // a role that isn't known, or whose provider no service offers, can't be gained so the entry can't
+                logger.LogDebug("Customer {CustomerId} role entry {RoleEntry} has roles that can't be gained",
+                    customerId, string.Join("+", entry.Roles));
+                continue;
+            }
 
+            var providers = resolved.Distinct().ToList();
             var gainable = providers.Where(p => providerTypes[p] != RoleProviderType.IpRestriction).ToList();
             switch (gainable)
             {
-                case [] when resolved.Count == entry.Roles.Count:
-                    external.AddRange(providers.Select(p => FindService(customerServices, [p])));
-                    break;
                 case []:
-                    // IP roles with a role that isn't known, location alone doesn't grant access
+                    external.AddRange(providers.Select(p => FindService(customerServices, [p])));
                     break;
                 case [var single] when providerTypes[single] == RoleProviderType.Clickthrough:
                     clickthrough.Add(FindService(customerServices, gainable));
@@ -124,8 +128,10 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
                     interactive.Add(FindService(customerServices, gainable));
                     break;
                 default:
-                    interactive.AddRange(await FindCombinedServices(customerId, customerServices, gainable,
-                        cancellationToken));
+                    var (combined, attempted) = await FindCombinedServices(customerId, customerServices, gainable,
+                        canCreate, cancellationToken);
+                    interactive.AddRange(combined);
+                    canCreate &= !attempted;
                     break;
             }
         }
@@ -138,17 +144,24 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
 
     /// <summary>
     /// Find the service offering exactly <paramref name="providers"/>, for an AND entry, creating it if there isn't one
+    /// and <paramref name="canCreate"/>
     /// </summary>
-    private async Task<IEnumerable<AccessService?>> FindCombinedServices(int customerId,
-        List<AccessService> customerServices, List<Guid> providers, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Roles come from the caller, so at most one service is created per request to limit the rows a caller can write
+    /// </remarks>
+    private async Task<(IEnumerable<AccessService?> Services, bool AttemptedCreate)> FindCombinedServices(int customerId,
+        List<AccessService> customerServices, List<Guid> providers, bool canCreate,
+        CancellationToken cancellationToken)
     {
         var service = FindService(customerServices, providers);
-        if (service != null) return [service];
+        if (service != null) return ([service], false);
 
         try
         {
-            service = await CreateCombinedService(customerId, customerServices, providers, cancellationToken);
-            if (service != null) return [service];
+            service = canCreate
+                ? await CreateCombinedService(customerId, customerServices, providers, cancellationToken)
+                : null;
+            if (service != null) return ([service], true);
         }
         catch (Exception ex)
         {
@@ -159,7 +172,7 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
         logger.LogError(
             "Customer {CustomerId} has no access service offering exactly role providers {RoleProviderIds}, using individual services",
             customerId, providers);
-        return providers.Select(p => FindService(customerServices, [p]));
+        return (providers.Select(p => FindService(customerServices, [p])), canCreate);
     }
 
     /// <summary>
@@ -235,9 +248,12 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     }
 
     /// <summary>
-    /// Find the service whose providers exactly match <paramref name="providers"/>, else null
+    /// Find the service whose providers exactly match <paramref name="providers"/> (by name if several do), else null
     /// </summary>
     private static AccessService? FindService(List<AccessService> customerServices, IReadOnlyCollection<Guid> providers)
-        => customerServices.FirstOrDefault(s =>
-            s.RoleProviders.Count == providers.Count && providers.All(p => s.RoleProviders.Any(rp => rp.Id == p)));
+        => customerServices
+            .Where(s => s.RoleProviders.Count == providers.Count &&
+                        providers.All(p => s.RoleProviders.Any(rp => rp.Id == p)))
+            .OrderBy(s => s.Name, StringComparer.Ordinal)
+            .FirstOrDefault();
 }

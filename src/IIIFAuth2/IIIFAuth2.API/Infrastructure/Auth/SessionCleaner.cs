@@ -56,8 +56,7 @@ public class SessionCleaner : SessionManagerBase
 
     private async Task<Guid[]?> GetRoleProviderIds(int customerId, string accessServiceName)
     {
-        var accessService = (await DbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
+        var accessService = await AccessServiceLookup.GetByName(DbContext, customerId, accessServiceName);
         if (accessService == null || accessService.RoleProviders.Count == 0)
         {
             Logger.LogDebug("Logout of {CustomerId}:{AccessServiceName} but it has no role-provider", customerId,

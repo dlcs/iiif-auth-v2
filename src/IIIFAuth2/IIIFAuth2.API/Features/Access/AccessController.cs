@@ -35,7 +35,7 @@ public class AccessController : AuthBaseController
 
     /// <summary>
     /// Handle Client interaction with a specific role-provider of an Access Service that offers several, e.g. from
-    /// the provider choice page
+    /// the steps page
     /// </summary>
     [HttpGet]
     [Route("{customerId}/{accessServiceName}/{roleProviderName}")]
