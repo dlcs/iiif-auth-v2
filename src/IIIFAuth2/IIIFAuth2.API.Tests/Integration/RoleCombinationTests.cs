@@ -19,6 +19,8 @@ public class RoleCombinationTests : IClassFixture<AuthWebApplicationFactory>
     private const string OutOfRange = "10.0.1.5";
     private static readonly string IpRole = Uri.EscapeDataString(DatabaseFixture.IpRestrictionRoleUri);
     private static readonly string AppointmentRole = Uri.EscapeDataString(DatabaseFixture.AppointmentRoleUri);
+    private static readonly string ClickthroughRole = Uri.EscapeDataString(DatabaseFixture.ClickthroughRoleUri);
+    private static readonly string OidcRole = Uri.EscapeDataString(DatabaseFixture.OidcRoleUri);
     private static readonly string IpAndFoo = $"{IpRole}%2Bfoo";
     private static readonly string IpAndAppointment = $"{IpRole}%2B{AppointmentRole}";
     private readonly HttpClient httpClient;
@@ -251,6 +253,73 @@ public class RoleCombinationTests : IClassFixture<AuthWebApplicationFactory>
         result.Note["en"].Should().ContainSingle(s => s == "Only available in the Research Centre");
     }
 
+    [Fact]
+    public async Task SessionWithClickthroughGrant_401_SignIn_IfEntryAlsoNeedsOidc()
+    {
+        var token = await AddGrantedSession(nameof(SessionWithClickthroughGrant_401_SignIn_IfEntryAlsoNeedsOidc),
+            new() { [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri] });
+
+        var result = await Probe($"{ClickthroughRole}%2B{OidcRole}", token, OutOfRange);
+
+        result.Status.Should().Be(401, "oidc provider has granted nothing yet, so signing in may grant the role");
+        result.Heading["en"].Should().ContainSingle(s => s == "Additional access required");
+        result.Note["en"].Should().ContainSingle(s => s == "Sign in");
+    }
+
+    [Fact]
+    public async Task SessionWithBothGrants_200_IfEntryNeedsClickthroughAndOidc()
+    {
+        var token = await AddGrantedSession(nameof(SessionWithBothGrants_200_IfEntryNeedsClickthroughAndOidc),
+            new()
+            {
+                [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri],
+                [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri],
+            });
+
+        (await Probe($"{ClickthroughRole}%2B{OidcRole}", token, OutOfRange)).Status.Should().Be(200);
+    }
+
+    [Fact]
+    public async Task SessionWithOidcGrant_403_IfOidcDidNotGrantRole()
+    {
+        var token = await AddGrantedSession(nameof(SessionWithOidcGrant_403_IfOidcDidNotGrantRole),
+            new()
+            {
+                [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri],
+                [dbFixture.OidcRoleProviderId] = ["http://dlcs.test/99/some-other-role"],
+            });
+
+        var result = await Probe($"{ClickthroughRole}%2B{OidcRole}", token, OutOfRange);
+
+        result.Status.Should().Be(403, "signed in but claims didn't map to the role, signing in again won't help");
+        result.Heading["en"].Should().ContainSingle(s => s == "Forbidden");
+    }
+
+    [Fact]
+    public async Task SessionWithAppointmentOnly_401_AcceptTerms_IfEntryAlsoNeedsClickthrough()
+    {
+        var token = await AddGrantedSession(
+            nameof(SessionWithAppointmentOnly_401_AcceptTerms_IfEntryAlsoNeedsClickthrough), new(),
+            withAppointment: true);
+
+        var result = await Probe($"{ClickthroughRole}%2B{AppointmentRole}", token, OutOfRange);
+
+        result.Status.Should().Be(401, "key entered first, clickthrough can still be accepted");
+        result.Note["en"].Should().ContainSingle(s => s == "Accept the terms of use");
+    }
+
+    [Fact]
+    public async Task SessionWithClickthroughGrant_401_NamesEveryStep_OfClosestEntry()
+    {
+        var token = await AddGrantedSession(nameof(SessionWithClickthroughGrant_401_NamesEveryStep_OfClosestEntry),
+            new() { [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri] });
+
+        var result = await Probe($"{OidcRole}%2B{AppointmentRole}", token, OutOfRange);
+
+        result.Status.Should().Be(401);
+        result.Note["en"].Should().ContainSingle(s => s == "Sign in and enter your appointment key");
+    }
+
     private async Task<AuthProbeResult2> Probe(string roles, string? accessToken, string clientIp)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"probe_internal/99/2/foo?roles={roles}");
@@ -279,6 +348,23 @@ public class RoleCombinationTests : IClassFixture<AuthWebApplicationFactory>
         if (cookieId != null) request.Headers.Add("Cookie", $"dlcs-auth2-99=id={cookieId};");
         request.Headers.Add("X-Forwarded-For", clientIp);
         return httpClient.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Add a session with roles granted by role-providers, holding an appointment for the appointment role if
+    /// <paramref name="withAppointment"/>. Returns the value used as both access token and cookie id
+    /// </summary>
+    private async Task<string> AddGrantedSession(string token, Dictionary<Guid, List<string>> providerRoles,
+        bool withAppointment = false)
+    {
+        await AddSession(token, withAppointment ? _ => { } : null);
+        await using var context = dbFixture.CreateNewAuthServiceContext();
+        var session = context.SessionUsers.Single(s => s.CookieId == token);
+        session.ProviderRoles = new Dictionary<Guid, List<string>>();
+        foreach (var (providerId, roles) in providerRoles) session.SetProviderRoles(providerId, roles);
+        if (providerRoles.Count == 0) session.Roles = [];
+        await context.SaveChangesAsync();
+        return token;
     }
 
     /// <summary>

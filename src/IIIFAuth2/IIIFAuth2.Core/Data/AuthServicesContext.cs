@@ -85,6 +85,20 @@ public class AuthServicesContext : DbContext
             builder
                 .Property(su => su.Created)
                 .HasDefaultValueSql("now()");
+
+            builder
+                .Property(su => su.ProviderRoles)
+                .HasColumnType("jsonb")
+                .HasDefaultValueSql("'{}'::jsonb")
+                .HasConversion(
+                    modelValue => JsonConvert.SerializeObject(modelValue, JsonSettings),
+                    dbValue => JsonConvert.DeserializeObject<Dictionary<Guid, List<string>>>(dbValue, JsonSettings) ??
+                               new Dictionary<Guid, List<string>>(),
+                    new ValueComparer<Dictionary<Guid, List<string>>>(
+                        (d1, d2) => JsonConvert.SerializeObject(d1, JsonSettings) == JsonConvert.SerializeObject(d2, JsonSettings),
+                        d => JsonConvert.SerializeObject(d, JsonSettings).GetHashCode(),
+                        d => JsonConvert.DeserializeObject<Dictionary<Guid, List<string>>>(
+                            JsonConvert.SerializeObject(d, JsonSettings), JsonSettings)));
         });
         
         modelBuilder.Entity<Appointment>(builder =>

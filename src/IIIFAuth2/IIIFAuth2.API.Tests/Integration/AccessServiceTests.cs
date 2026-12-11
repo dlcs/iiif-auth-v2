@@ -3,6 +3,8 @@ using Amazon.SecretsManager;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using FakeItEasy;
+using IIIF.Auth.V2;
+using IIIF.Serialisation;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Oidc;
 using IIIFAuth2.API.Models.Domain;
@@ -628,7 +630,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task Logout_Returns204_IfNoCookieProvided()
+    public async Task Logout_Returns200_IfNoCookieProvided()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -637,11 +639,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.GetAsync(path);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelector("p")!.TextContent.Should().Be("You have been logged out");
+        AssertCloseWindow(document);
     }
     
     [Fact]
-    public async Task Logout_Returns204_IfCookieProvided_ButInvalidFormat()
+    public async Task Logout_Returns200_IfCookieProvided_ButInvalidFormat()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -652,11 +657,11 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
     
     [Fact]
-    public async Task Logout_Returns204_IfCookieProvidedWithId_ButIdNotInDatabase()
+    public async Task Logout_Returns200_IfCookieProvidedWithId_ButIdNotInDatabase()
     {
         // Arrange
         const string path = "/access/99/clickthrough/logout";
@@ -667,14 +672,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
     
     [Fact]
-    public async Task Logout_Returns204_AndMarksAsExpired_IfCookieValid_AndInDatabase()
+    public async Task Logout_Returns200_AndMarksAsExpired_IfCookieValid_AndInDatabase()
     {
         // Arrange
-        const string cookieId = nameof(Logout_Returns204_AndMarksAsExpired_IfCookieValid_AndInDatabase);
+        const string cookieId = nameof(Logout_Returns200_AndMarksAsExpired_IfCookieValid_AndInDatabase);
         var sessionUser =
             await dbContext.SessionUsers.AddAsync(CreateSessionUser(cookieId, expires: DateTime.UtcNow.AddHours(1)));
         await dbContext.SaveChangesAsync();
@@ -687,7 +692,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         await dbContext.Entry(sessionUser.Entity).ReloadAsync();
         sessionUser.Entity.LastChecked.Should().HaveValue();
         sessionUser.Entity.Expires.Should().BeBefore(DateTime.UtcNow);
@@ -709,7 +714,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.SendAsync(request);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         response.Headers.Should().ContainKey("Set-Cookie");
         var cookie = response.Headers.SingleOrDefault(header => header.Key == "Set-Cookie").Value.First();
@@ -914,6 +919,223 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         (await dbContext.SessionAppointments.AsNoTracking().SingleAsync()).AppointmentId.Should().Be(appointment.Id);
     }
 
+    [Fact]
+    public async Task AccessService_Clickthrough_AddsRolesToExistingSession_KeepingOthers()
+    {
+        // Arrange - signed in and holding an appointment
+        var appointment =
+            await CreateAppointment(nameof(AccessService_Clickthrough_AddsRolesToExistingSession_KeepingOthers));
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] }, appointment.Id);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.ClickthroughService}?origin={httpClient.BaseAddress}", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        GetCookieId(response).Should().Be(existing.CookieId, "cookie re-issued for existing session");
+        var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments).SingleAsync();
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri, DatabaseFixture.ClickthroughRoleUri);
+        session.ProviderRoles.Keys.Should()
+            .BeEquivalentTo([dbFixture.OidcRoleProviderId, dbFixture.ClickthroughRoleProviderId]);
+        session.SessionAppointments.Should().ContainSingle().Which.AppointmentId.Should().Be(appointment.Id);
+    }
+
+    [Fact]
+    public async Task AccessService_Clickthrough_ProbeOfCachedSession_SeesNewRoles()
+    {
+        // Arrange - probe caches the session, which is missing the clickthrough role
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] });
+        var probePath =
+            $"/probe_internal/99/2/foo?roles={Uri.EscapeDataString(DatabaseFixture.ClickthroughRoleUri)}";
+        (await Probe(probePath, existing.AccessToken)).Status.Should().Be(401);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.ClickthroughService}?origin={httpClient.BaseAddress}", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Probe(probePath, existing.AccessToken)).Status.Should().Be(200, "cached session is invalidated");
+    }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_ReplacesOnlyOidcRolesOfExistingSession()
+    {
+        // Arrange - previous user's oidc roles, plus clickthrough and an appointment
+        var appointment =
+            await CreateAppointment(nameof(AccessService_OAuth2Callback_ReplacesOnlyOidcRolesOfExistingSession));
+        var existing = await CreateGrantedSession(new()
+        {
+            [dbFixture.OidcRoleProviderId] = ["http://dlcs.test/99/previous-user"],
+            [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri],
+        }, appointment.Id);
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = httpClient.BaseAddress!.ToString()
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_ReplacesOnlyOidcRolesOfExistingSession);
+        A.CallTo(() =>
+                AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<AccessService>._, code,
+                    A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}",
+            existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        GetCookieId(response).Should().Be(existing.CookieId);
+        var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments)
+            .SingleAsync(s => s.Id == existing.Id);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri, DatabaseFixture.ClickthroughRoleUri);
+        session.ProviderRoles[dbFixture.OidcRoleProviderId].Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
+        session.SessionAppointments.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task SignificantGesture_AddsRolesToExistingSession()
+    {
+        // Arrange
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri] });
+        var token = CreateToken(ExpiringToken.GenerateNewToken(DateTime.UtcNow.AddHours(1)), false,
+            [DatabaseFixture.ClickthroughRoleUri]);
+        token.Origin = existing.Origin;
+        token.RoleProviderId = dbFixture.ClickthroughRoleProviderId;
+        await dbContext.RoleProvisionTokens.AddAsync(token);
+        await dbContext.SaveChangesAsync();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/access/99/gesture")
+        {
+            Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("singleUseToken", token.Id)])
+        };
+        request.Headers.Add("Cookie", $"dlcs-auth2-99=id={existing.CookieId};");
+
+        // Act
+        var response = await httpClient.SendAsync(request);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync();
+        session.Id.Should().Be(existing.Id);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri, DatabaseFixture.ClickthroughRoleUri);
+    }
+
+    [Fact]
+    public async Task Logout_RemovesOnlyServiceProvidersRoles_KeepingRolesGrantedByOthers()
+    {
+        // Arrange - clickthrough role granted by both oidc and clickthrough
+        var existing = await CreateGrantedSession(new()
+        {
+            [dbFixture.OidcRoleProviderId] = [DatabaseFixture.OidcRoleUri, DatabaseFixture.ClickthroughRoleUri],
+            [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri],
+        });
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get, $"/access/99/{DatabaseFixture.OidcService}/logout",
+            existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.Should().NotContainKey("Set-Cookie", "session still has roles");
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync();
+        session.Expires.Should().BeAfter(DateTime.UtcNow);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.ClickthroughRoleUri);
+        session.ProviderRoles.Keys.Should().BeEquivalentTo([dbFixture.ClickthroughRoleProviderId]);
+    }
+
+    [Fact]
+    public async Task Logout_Appointment_RemovesSessionAppointments_KeepingRolesAndAppointment()
+    {
+        // Arrange
+        var appointment =
+            await CreateAppointment(nameof(Logout_Appointment_RemovesSessionAppointments_KeepingRolesAndAppointment));
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri] }, appointment.Id);
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.AppointmentService}/logout", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await dbContext.SessionAppointments.AnyAsync()).Should().BeFalse();
+        (await dbContext.Appointments.AnyAsync(a => a.Id == appointment.Id)).Should().BeTrue("key can be reused");
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync();
+        session.Expires.Should().BeAfter(DateTime.UtcNow);
+        session.Roles.Should().BeEquivalentTo(DatabaseFixture.ClickthroughRoleUri);
+    }
+
+    [Fact]
+    public async Task Logout_ExpiresSession_AndCookie_IfNothingLeft()
+    {
+        // Arrange
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri] });
+
+        // Act
+        var response = await SendWithCookie(HttpMethod.Get,
+            $"/access/99/{DatabaseFixture.ClickthroughService}/logout", existing.CookieId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.Should().ContainKey("Set-Cookie");
+        (await dbContext.SessionUsers.AsNoTracking().SingleAsync()).Expires.Should().BeBefore(DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task Logout_KeepsSession_IfOtherProvidersAppointmentLeft()
+    {
+        // Arrange
+        var appointment = await CreateAppointment(nameof(Logout_KeepsSession_IfOtherProvidersAppointmentLeft));
+        var existing = await CreateGrantedSession(
+            new() { [dbFixture.ClickthroughRoleProviderId] = [DatabaseFixture.ClickthroughRoleUri] }, appointment.Id);
+
+        // Act
+        await SendWithCookie(HttpMethod.Get, $"/access/99/{DatabaseFixture.ClickthroughService}/logout",
+            existing.CookieId);
+
+        // Assert
+        var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments).SingleAsync();
+        session.Expires.Should().BeAfter(DateTime.UtcNow);
+        session.Roles.Should().BeEmpty();
+        session.SessionAppointments.Should().ContainSingle();
+    }
+
+    private async Task<SessionUser> CreateGrantedSession(Dictionary<Guid, List<string>> providerRoles,
+        Guid? appointmentId = null)
+    {
+        var session = await CreateSession([], appointmentId);
+        await using var context = dbFixture.CreateNewAuthServiceContext();
+        var tracked = await context.SessionUsers.SingleAsync(s => s.Id == session.Id);
+        foreach (var (providerId, roles) in providerRoles) tracked.SetProviderRoles(providerId, roles);
+        await context.SaveChangesAsync();
+        return tracked;
+    }
+
+    private async Task<AuthProbeResult2> Probe(string path, string accessToken)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Authorization", $"Bearer {accessToken}");
+        var response = await httpClient.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>();
+    }
+
+    private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Add("Cookie", $"dlcs-auth2-99=id={cookieId};");
+        return httpClient.SendAsync(request);
+    }
+
     private Task<HttpResponseMessage> PostAppointmentKey(string accessService, string key, string? cookieId = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/access/99/{accessService}")
@@ -978,11 +1200,14 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     private static async Task AssertCloseWindow(HttpResponseMessage response)
+        => AssertCloseWindow(new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync()));
+
+    private static void AssertCloseWindow(IHtmlDocument document)
     {
-        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
         document.QuerySelector("form").Should().BeNull();
         (document.QuerySelector("p:nth-child(2)") as IHtmlParagraphElement)!.TextContent
             .Should().Be("This window should close automatically...");
+        document.QuerySelector("button#close-window").Should().NotBeNull("fallback if window.close() is blocked");
     }
 
     private async Task AssertFormWithError(HttpResponseMessage response, string error)

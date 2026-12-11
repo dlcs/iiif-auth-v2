@@ -88,6 +88,7 @@ public class AccessController : AuthBaseController
     /// IIIF Authorization logout service 
     /// https://iiif.io/api/auth/2.0/#logout-service
     /// </summary>
+    /// <remarks>Client opens this in a separate tab or window, so render a page that closes it</remarks>
     [HttpGet]
     [Route("{customerId}/{accessServiceName}/logout")]
     public async Task<IActionResult> AccessService(
@@ -100,7 +101,7 @@ public class AccessController : AuthBaseController
             var logout = new HandleLogoutRequest(customerId, accessServiceName);
             await Mediator.Send(logout, cancellationToken);
 
-            return NoContent();
+            return View("CloseWindow", "You have been logged out");
         });
     }
 

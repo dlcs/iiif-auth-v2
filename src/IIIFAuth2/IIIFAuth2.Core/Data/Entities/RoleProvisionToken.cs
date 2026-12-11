@@ -27,6 +27,12 @@ public class RoleProvisionToken : IHaveCustomer
     public int Customer { get; set; }
 
     public string Origin { get; set; } = null!;
+
+    /// <summary>
+    /// The role-provider granting <see cref="Roles"/>, recorded on the session when the token is used. Null for tokens
+    /// issued before this was recorded
+    /// </summary>
+    public Guid? RoleProviderId { get; set; }
     
     /// <summary>
     /// For optimistic-concurrency, see https://www.npgsql.org/efcore/modeling/concurrency.html

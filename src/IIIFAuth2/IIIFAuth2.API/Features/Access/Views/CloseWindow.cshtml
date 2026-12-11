@@ -8,7 +8,10 @@
 <body>
 <p>@Model</p>
 <p>This window should close automatically...</p>
+<!-- In case window.close() is blocked, e.g. by an ad blocker, a user gesture can close it -->
+<button type="button" id="close-window">Close window</button>
 <script type="text/javascript">
+  document.getElementById("close-window").addEventListener("click", () => window.close());
   window.close();
 </script>
 </body>

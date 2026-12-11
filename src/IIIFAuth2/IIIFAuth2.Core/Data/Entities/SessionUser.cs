@@ -39,6 +39,13 @@ public class SessionUser : IHaveCustomer
     public List<string> Roles { get; set; } = new();
 
     /// <summary>
+    /// The roles granted by each role-provider (role-provider id: roles). <see cref="Roles"/> is the union of these,
+    /// so logging out of one provider keeps roles also granted by another. Sessions created before this was recorded
+    /// have roles but no entries
+    /// </summary>
+    public Dictionary<Guid, List<string>> ProviderRoles { get; set; } = new();
+
+    /// <summary>
     /// Appointments this session holds. Roles granted by these are evaluated per request, never added to
     /// <see cref="Roles"/>
     /// </summary>

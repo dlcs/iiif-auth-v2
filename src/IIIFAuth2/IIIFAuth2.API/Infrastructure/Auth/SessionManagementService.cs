@@ -5,6 +5,7 @@ using IIIFAuth2.API.Models.Result;
 using IIIFAuth2.API.Settings;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
+using IIIFAuth2.Core.Models.Domain;
 using LazyCache;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -33,10 +34,11 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Create a new RoleProvisionToken for specified roles + customer
+    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them (null
+    /// if not granting roles, e.g. OIDC state)
     /// </summary>
     public async Task<string> CreateRoleProvisionToken(int customerId, IReadOnlyCollection<string> roles, string origin,
-        CancellationToken cancellationToken)
+        Guid? roleProviderId, CancellationToken cancellationToken)
     {
         var time = DateTime.UtcNow;
         var token = new RoleProvisionToken
@@ -46,7 +48,8 @@ public class SessionManagementService : SessionManagerBase
             Customer = customerId,
             Roles = roles.ToList(),
             Used = false,
-            Origin = origin
+            Origin = origin,
+            RoleProviderId = roleProviderId,
         };
 
         await DbContext.RoleProvisionTokens.AddAsync(token, cancellationToken);
@@ -56,10 +59,13 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Create a new session for customer + roles. Creates DB record and issues cookie to response.
+    /// Grant roles from role-provider to the user's current session, if there is a valid session for customer +
+    /// origin, replacing any roles that provider granted before. Otherwise a new session is created. Issues cookie.
     /// </summary>
-    public Task<SessionUser> CreateSessionForRoles(int customerId, IReadOnlyCollection<string> roles, string origin, CancellationToken cancellationToken)
-        => CreateSessionAndIssueCookie(customerId, roles, origin, "Create session-user", 1, cancellationToken);
+    public Task<SessionUser> GrantRoles(int customerId, Guid roleProviderId, IReadOnlyCollection<string> roles,
+        string origin, CancellationToken cancellationToken)
+        => GrantRolesAndIssueCookie(customerId, roleProviderId, roles, origin, "Grant roles to session-user", 1,
+            cancellationToken);
 
     /// <summary>
     /// Add appointment to the user's current session, if there is a valid session for customer + origin. Otherwise a
@@ -68,29 +74,24 @@ public class SessionManagementService : SessionManagerBase
     public async Task<SessionUser> AddAppointmentToSession(int customerId, Guid appointmentId, string origin,
         CancellationToken cancellationToken)
     {
-        if (TryGetCookieId(customerId, out var cookieId, out _))
+        var session = await GetCurrentSession(customerId, origin, cancellationToken);
+        if (session != null)
         {
-            var existing = await GetSessionUser(su => su.CookieId == cookieId && su.Customer == customerId,
-                customerId, cookieId, origin, cancellationToken);
-            if (existing.IsSuccessWithSession())
+            var alreadyHeld = await DbContext.SessionAppointments.AnyAsync(
+                sa => sa.SessionUserId == session.Id && sa.AppointmentId == appointmentId, cancellationToken);
+            if (!alreadyHeld)
             {
-                var session = existing.SessionUser!;
-                var alreadyHeld = await DbContext.SessionAppointments.AnyAsync(
-                    sa => sa.SessionUserId == session.Id && sa.AppointmentId == appointmentId, cancellationToken);
-                if (!alreadyHeld)
-                {
-                    DbContext.SessionAppointments.Add(new SessionAppointment
-                        { SessionUserId = session.Id, AppointmentId = appointmentId });
-                    await SaveChangesWithRowCountCheck("Add appointment to session",
-                        cancellationToken: cancellationToken);
-                    QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(session.Id));
-                }
-
-                Logger.LogDebug("Added appointment {AppointmentId} to existing session {SessionId}", appointmentId,
-                    session.Id);
-                await AuthAspectManager.IssueCookie(session);
-                return session;
+                DbContext.SessionAppointments.Add(new SessionAppointment
+                    { SessionUserId = session.Id, AppointmentId = appointmentId });
+                await SaveChangesWithRowCountCheck("Add appointment to session",
+                    cancellationToken: cancellationToken);
+                QueryCacheManager.ExpireTag(CacheKeys.SessionAppointments(session.Id));
             }
+
+            Logger.LogDebug("Added appointment {AppointmentId} to existing session {SessionId}", appointmentId,
+                session.Id);
+            await AuthAspectManager.IssueCookie(session);
+            return session;
         }
 
         const int expectedRowCount = 2;
@@ -140,9 +141,10 @@ public class SessionManagementService : SessionManagerBase
                 await TryGetValidUnusedRoleProvisionToken(roleProvisionToken, cancellationToken: cancellationToken);
             if (token == null) return ResultStatus<SessionUser>.Unsuccessful();
 
+            // session + token
             const int expectedRowCount = 2;
-            var sessionUser = await CreateSessionAndIssueCookie(token.Customer, token.Roles, token.Origin,
-                "Create session from token", expectedRowCount, cancellationToken);
+            var sessionUser = await GrantRolesAndIssueCookie(token.Customer, token.RoleProviderId, token.Roles,
+                token.Origin, "Grant roles from token", expectedRowCount, cancellationToken);
             Logger.LogDebug("Successfully created Session for token: {Token}", roleProvisionToken);
             return ResultStatus<SessionUser>.Successful(sessionUser);
         }
@@ -251,11 +253,41 @@ public class SessionManagementService : SessionManagerBase
         return sessionUser;
     }
 
+    /// <summary>
+    /// Record roles granted by role-provider on the current session for customer + origin and extend it, or create a
+    /// new session if there's none. A null provider (tokens issued before providers were recorded) always creates a
+    /// new session, as before
+    /// </summary>
+    private async Task<SessionUser> GrantRolesAndIssueCookie(int customerId, Guid? roleProviderId,
+        IReadOnlyCollection<string> roles, string origin, string operation, int expectedRowCount,
+        CancellationToken cancellationToken)
+    {
+        var session = roleProviderId.HasValue ? await GetCurrentSession(customerId, origin, cancellationToken) : null;
+        if (session == null)
+        {
+            session = await CreateAndAddSessionUser(customerId, roles, origin, cancellationToken);
+            if (roleProviderId.HasValue) session.SetProviderRoles(roleProviderId.Value, roles);
+            await SaveChangesWithRowCountCheck(operation, expectedRowCount, cancellationToken: cancellationToken);
+        }
+        else
+        {
+            session.SetProviderRoles(roleProviderId!.Value, roles);
+            session.LastChecked = DateTime.UtcNow;
+            session.Expires = DateTime.UtcNow.AddSeconds(authSettings.SessionTtl);
+            await SaveChangesWithRowCountCheck(operation, expectedRowCount, cancellationToken: cancellationToken);
+            InvalidateCache(appCache, session);
+            Logger.LogDebug("Granted roles from role-provider {RoleProviderId} to existing session {SessionId}",
+                roleProviderId, session.Id);
+        }
+
+        await AuthAspectManager.IssueCookie(session);
+        return session;
+    }
+
     private async Task<SessionUser> CreateSessionAndIssueCookie(int customerId, IReadOnlyCollection<string> roles,
         string origin, string operation, int expectedRowCount, CancellationToken cancellationToken,
         Guid? appointmentId = null)
     {
-        // TODO - handle user already having a session (only handled for appointments, see AddAppointmentToSession)
         var sessionUser = await CreateAndAddSessionUser(customerId, roles, origin, cancellationToken);
         if (appointmentId.HasValue)
         {

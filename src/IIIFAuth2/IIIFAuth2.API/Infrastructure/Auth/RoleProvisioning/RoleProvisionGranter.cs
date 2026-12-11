@@ -32,10 +32,12 @@ public class RoleProvisionGranter
 
     /// <summary>
     /// Handle the role provisioning request - this will either request a significant gesture from the user or issue
-    /// a cookie.
+    /// a cookie. Roles are recorded as granted by <paramref name="roleProviderId"/> on the user's current session, if
+    /// they have one.
     /// </summary>
     public async Task<HandleRoleProvisionResponse> CompleteRequest(
         int customerId,
+        Guid roleProviderId,
         Uri requestOrigin,
         IInteractiveProviderConfiguration providerConfiguration,
         Func<Task<IReadOnlyCollection<string>>> getRolesToBeGranted,
@@ -46,22 +48,24 @@ public class RoleProvisionGranter
 
         if (hostIsControlled)
         {
-            await sessionManagementService.CreateSessionForRoles(customerId, roles, requestOrigin.ToString(),
+            await sessionManagementService.GrantRoles(customerId, roleProviderId, roles, requestOrigin.ToString(),
                 cancellationToken);
             return HandleRoleProvisionResponse.Handled();
         }
 
         // We need to capture a significant gesture on this domain before we can issue a cookie
-        var gestureModel = await GetSignificantGestureModel(customerId, roles, requestOrigin.ToString(),
-            providerConfiguration, cancellationToken);
+        var gestureModel = await GetSignificantGestureModel(customerId, roleProviderId, roles,
+            requestOrigin.ToString(), providerConfiguration, cancellationToken);
         return HandleRoleProvisionResponse.SignificantGesture(gestureModel);
     }
 
-    private async Task<SignificantGestureModel> GetSignificantGestureModel(int customerId, IReadOnlyCollection<string> roles,
+    private async Task<SignificantGestureModel> GetSignificantGestureModel(int customerId, Guid roleProviderId,
+        IReadOnlyCollection<string> roles,
         string origin, IInteractiveProviderConfiguration configuration, CancellationToken cancellationToken)
     {
         var expiringToken =
-            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, cancellationToken);
+            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, roleProviderId,
+                cancellationToken);
         var relativePath = urlPathProvider.GetGesturePostbackRelativePath(customerId);
         var gestureModel = new SignificantGestureModel(
             relativePath,

@@ -2,6 +2,7 @@ using System.Net;
 using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.API.Models.Domain;
 using IIIFAuth2.API.Settings;
+using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
 using Microsoft.Extensions.Options;
@@ -28,6 +29,8 @@ public record AccessDecision(HttpStatusCode StatusCode, string? Heading = null, 
 public class AccessEvaluator(
     IpRoleEvaluator ipRoleEvaluator,
     AppointmentRoleEvaluator appointmentRoleEvaluator,
+    AuthServicesContext dbContext,
+    IHttpContextAccessor httpContextAccessor,
     IOptions<ApiSettings> apiOptions,
     ILogger<AccessEvaluator> logger)
 {
@@ -60,21 +63,24 @@ public class AccessEvaluator(
         var appointments = await appointmentRoleEvaluator.Evaluate(customerId, deliverableId.Space, roles,
             session, asset, cancellationToken);
 
+        // With a session, which provider grants a role decides whether the user can still get it
+        var roleProviders = session == null
+            ? []
+            : await RoleProviderLookup.GetRoleProviders(dbContext, httpContextAccessor, customerId, roles);
         var results = entries
-            .Select(e => e.Roles.Select(r => GetRoleResult(r, ip, appointments, session)).ToList())
+            .Select(e => new EntryResult(e.Roles
+                .Select(r => GetRoleResult(r, ip, appointments, session, roleProviders))
+                .ToList()))
             .ToList();
-        if (results.Any(e => e.All(r => r.State == RoleState.Met))) return AccessDecision.Granted;
+        if (results.Any(e => e.State == RoleState.Met)) return AccessDecision.Granted;
 
-        var achievable = results.Where(e => e.All(r => r.State != RoleState.Blocked)).ToList();
+        var achievable = results.Where(e => e.State == RoleState.Achievable).ToList();
         if (achievable.Count > 0)
         {
             var decision = session == null
                 ? GetNoSessionDecision(sessionResponse.Status,
-                    achievable.Any(e => e.Any(r => appointments.AppointmentRoles.Contains(r.Role))))
-                // With a session, only an appointment role can still be achievable. Revisit if sessions accumulate
-                // roles (#10), as a missing clickthrough/oidc role would then also be achievable
-                : new AccessDecision(HttpStatusCode.Unauthorized, "Appointment required",
-                    "Enter your appointment key");
+                    achievable.Any(e => e.Roles.Any(r => appointments.AppointmentRoles.Contains(r.Role))))
+                : GetSessionAchievableDecision(achievable, appointments, roleProviders);
             return LogDenial(deliverableId, decision, session?.Id, appointments);
         }
 
@@ -97,7 +103,8 @@ public class AccessEvaluator(
     }
 
     private static RoleResult GetRoleResult(string role, IpRoleEvaluation ip,
-        AppointmentRoleEvaluation appointments, SessionUser? session)
+        AppointmentRoleEvaluation appointments, SessionUser? session,
+        Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)> roleProviders)
     {
         if (ip.IpRoles.Contains(role))
             return ip.GrantedRoles.Contains(role)
@@ -114,8 +121,13 @@ public class AccessEvaluator(
         }
 
         if (session == null) return new RoleResult(role, RoleState.Achievable);
-        return session.Roles.Contains(role)
-            ? RoleResult.Met(role)
+        if (session.Roles.Contains(role)) return RoleResult.Met(role);
+
+        // A provider that has granted nothing to this session can still grant the role (e.g. sign in after
+        // clickthrough). One that has granted roles didn't grant this one, e.g. claims didn't map to it
+        return roleProviders.TryGetValue(role, out var provider) && Steps.Any(s => s.Type == provider.Type) &&
+               !session.HasGrantFrom(provider.RoleProviderId)
+            ? new RoleResult(role, RoleState.Achievable)
             : new RoleResult(role, RoleState.Blocked, BlockReason.Forbidden);
     }
 
@@ -123,16 +135,12 @@ public class AccessEvaluator(
     /// Wording for a 403 comes from the entry closest to being met (fewest unmet roles, then most met roles), and
     /// the highest priority reason it is blocked
     /// </summary>
-    private AccessDecision GetBlockedDecision(List<List<RoleResult>> results, IpRoleEvaluation ip)
+    private AccessDecision GetBlockedDecision(List<EntryResult> results, IpRoleEvaluation ip)
     {
-        var blocked = results
-            .Select(e => (Unmet: e.Count(r => r.State != RoleState.Met), Met: e.Count(r => r.State == RoleState.Met),
-                Reason: e.Where(r => r.State == RoleState.Blocked).MinBy(r => r.Block)!))
-            .OrderBy(e => e.Unmet)
-            .ThenByDescending(e => e.Met)
-            .ThenBy(e => e.Reason.Block)
+        var blocked = ClosestFirst(results)
+            .ThenBy(e => e.Blocking!.Block)
             .First()
-            .Reason;
+            .Blocking!;
 
         return blocked.Block switch
         {
@@ -163,6 +171,44 @@ public class AccessEvaluator(
         return new AccessDecision(HttpStatusCode.Unauthorized, heading, note);
     }
 
+    /// <summary>
+    /// With a session, name what the user still needs to do for the achievable entry closest to being met
+    /// </summary>
+    private static AccessDecision GetSessionAchievableDecision(List<EntryResult> achievable,
+        AppointmentRoleEvaluation appointments,
+        Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)> roleProviders)
+    {
+        var needed = ClosestFirst(achievable).First().Roles
+            .Where(r => r.State == RoleState.Achievable)
+            .Select(r => appointments.AppointmentRoles.Contains(r.Role)
+                ? RoleProviderType.Appointment
+                : roleProviders[r.Role].Type)
+            .ToHashSet();
+
+        if (needed.SetEquals([RoleProviderType.Appointment]))
+            return new AccessDecision(HttpStatusCode.Unauthorized, "Appointment required", "Enter your appointment key");
+
+        var note = string.Join(" and ", Steps.Where(s => needed.Contains(s.Type)).Select(s => s.Text));
+        return new AccessDecision(HttpStatusCode.Unauthorized, "Additional access required",
+            char.ToUpperInvariant(note[0]) + note[1..]);
+    }
+
+    /// <summary>
+    /// What the user does to be granted a role, by provider type, in the order they're listed in a 401 note
+    /// </summary>
+    private static readonly (RoleProviderType Type, string Text)[] Steps =
+    [
+        (RoleProviderType.Clickthrough, "accept the terms of use"),
+        (RoleProviderType.Oidc, "sign in"),
+        (RoleProviderType.Appointment, "enter your appointment key"),
+    ];
+
+    /// <summary>
+    /// Entries closest to being met first: fewest unmet roles, then most met roles
+    /// </summary>
+    private static IOrderedEnumerable<EntryResult> ClosestFirst(IEnumerable<EntryResult> entries)
+        => entries.OrderBy(e => e.Unmet).ThenByDescending(e => e.Met);
+
     private static AccessDecision GetAppointmentDecision(AppointmentDenial denial)
         => denial.Reason switch
         {
@@ -187,5 +233,22 @@ public class AccessEvaluator(
         AppointmentDenial? Denial = null)
     {
         public static RoleResult Met(string role) => new(role, RoleState.Met);
+    }
+
+    /// <summary>
+    /// The results of an entry's roles. The entry is Met if every role is met, Blocked if any role is blocked, else
+    /// Achievable
+    /// </summary>
+    private record EntryResult(List<RoleResult> Roles)
+    {
+        public int Unmet => Roles.Count(r => r.State != RoleState.Met);
+        public int Met => Roles.Count - Unmet;
+
+        public RoleState State => Unmet == 0 ? RoleState.Met
+            : Blocking != null ? RoleState.Blocked
+            : RoleState.Achievable;
+
+        /// <summary>The blocked role with the highest priority reason, null if none blocked</summary>
+        public RoleResult? Blocking => Roles.Where(r => r.State == RoleState.Blocked).MinBy(r => r.Block);
     }
 }

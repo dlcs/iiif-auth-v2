@@ -43,7 +43,7 @@ public class OidcRoleProviderHandler
         ValidateProviderIsSupported(configuration);
 
         var roleProvisionTokenId = await sessionManagementService.CreateRoleProvisionToken(customerId,
-            Array.Empty<string>(), requestOrigin.ToString(), cancellationToken);
+            Array.Empty<string>(), requestOrigin.ToString(), null, cancellationToken);
         
         var loginUrl = await auth0Client.GetAuthLoginUrl(configuration, accessService, roleProvisionTokenId, cancellationToken);
         return HandleRoleProvisionResponse.Redirect(loginUrl);
@@ -78,7 +78,8 @@ public class OidcRoleProviderHandler
 
         if (roles.IsNullOrEmpty()) return HandleRoleProvisionResponse.Error("Unable to get DLCS roles for user");
 
-        return await roleProvisionGranter.CompleteRequest(customerId, requestUri, configuration,
+        return await roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviderId!.Value, requestUri,
+            configuration,
             () => Task.FromResult(roles), cancellationToken);
     }
 
