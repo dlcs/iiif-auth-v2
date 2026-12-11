@@ -56,7 +56,7 @@ Each role is offered by one role provider (`roles.role_provider_id`), and each a
 
 * An entry made entirely of `ip:` roles: one `external` service per IpRestriction provider.
 * An entry needing one other provider (e.g. `staff`, or `ip:reading-room+staff`, as location can't be gained by the user): that provider's own service, the one offering exactly that provider.
-* An AND entry needing several other providers (e.g. `staff+appointment:x`): the service offering exactly those providers, whose steps the user must all complete. If there is none, an error is logged and each provider's own service is output instead.
+* An AND entry needing several other providers (e.g. `staff+appointment:x`): the service offering exactly those providers, whose steps the user must all complete. If there is none, it is created: an `active` service named after its providers' names, sorted and joined with `-and-` (e.g. `appointment-and-staff`, suffixed `-2`, `-3`... if that name is taken), with a generic label (e.g. "Enter an appointment key and sign in") that can be edited afterwards. To use your own name and wording, create the service offering those providers first. If it can't be created, an error is logged and each provider's own service is output instead.
 
 They are output in order external, then sign-in/appointment/combined, then clickthrough, as some clients only use the first `active` service. So `staff,appointment:x` gets the `staff` and `appointment` services, and `staff+appointment:x` gets one service offering both.
 

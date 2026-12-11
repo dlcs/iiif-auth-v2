@@ -8,6 +8,7 @@ using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
 using IIIFAuth2.Tests.Common;
+using Microsoft.EntityFrameworkCore;
 
 namespace IIIFAuth2.API.Tests.Integration;
 
@@ -340,7 +341,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     [InlineData("{ip}+{clickthrough}", new[] { "clickthrough" })] // unencoded + decodes to space, also AND
     [InlineData("{ip}%2Bunknown-role", new string[0])]
     [InlineData("{ip}%2B{clickthrough},{ip}", new[] { "{ipService}", "clickthrough" })]
-    [InlineData("{clickthrough}%2B{oidc}", new[] { "clickthrough", "{oidcService}" })]
+    [InlineData("{clickthrough}%2B{oidc}", new[] { "clickthrough-and-oidc" })]
     public async Task GetServicesDescription_ExternalService_OnlyForEntriesOfIpRoles(string roles, string[] expected)
     {
         var path = "services/99/2/asset?roles=" + roles
@@ -512,15 +513,46 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task GetServicesDescription_AndEntry_IgnoresServiceOfferingMoreProviders()
+    public async Task GetServicesDescription_AndEntry_CreatesCombinedService_IfNoneOffersExactlyItsProviders()
     {
         const int customer = 9326;
         await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]),
             ("everything", ["entra", "appt", "okta"]));
 
         var ids = await GetServiceIds(customer, "entra%2Bappt");
+        var again = await GetServiceIds(customer, "appt%2Bentra");
 
-        ids.Should().BeEquivalentTo([ServiceId(customer, "entra"), ServiceId(customer, "appt")]);
+        ids.Should().Equal(ServiceId(customer, "appt-and-entra"));
+        again.Should().Equal(ids);
+        var created = await dbContext.AccessServices.AsNoTracking()
+            .SingleAsync(s => s.Customer == customer && s.Name == "appt-and-entra");
+        created.Profile.Should().Be(AccessServiceProfiles.Active);
+        created.Label!["en"].Should().Equal("Enter an appointment key and sign in");
+        created.RoleProviders.Select(p => p.Name).Should().BeEquivalentTo("entra", "appt");
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_AndEntry_CreatedServiceNameSuffixed_IfNameTaken()
+    {
+        const int customer = 9328;
+        await AddProviderSet(customer, ("appt-and-entra", ["entra"]), ("appt", ["appt"]));
+
+        var ids = await GetServiceIds(customer, "entra%2Bappt");
+
+        ids.Should().Equal(ServiceId(customer, "appt-and-entra-2"));
+    }
+
+    [Fact]
+    public async Task GetServicesDescription_AndEntry_CreatesOneService_IfConcurrentRequests()
+    {
+        const int customer = 9329;
+        await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]), ("click", ["click"]));
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 5)
+            .Select(_ => GetServiceIds(customer, "entra%2Bappt%2Bclick")));
+
+        results.Should().AllSatisfy(ids => ids.Should().Equal(ServiceId(customer, "appt-and-click-and-entra")));
+        (await dbContext.AccessServices.CountAsync(s => s.Customer == customer)).Should().Be(4);
     }
 
     [Fact]

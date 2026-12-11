@@ -7,8 +7,12 @@ using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
+using IIIF.Presentation.V3.Strings;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
+using Z.EntityFramework.Plus;
 
 namespace IIIFAuth2.API.Features.Presentation.Requests;
 
@@ -54,7 +58,8 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService)).ToList();
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
 
-        var accessServices = GetAccessServices(request.Roles, customerRoles, customerServices);
+        var accessServices = await GetAccessServices(customerId, request.Roles, customerRoles, customerServices,
+            cancellationToken);
         if (accessServices.Count == 0) return IIIFResourceResponse.NotFound("Requested roles not found");
 
         try
@@ -75,11 +80,12 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     /// access, ordered external, interactive then clickthrough (some clients only use the first 'active' service):
     ///  * external - one per IpRestriction provider, for entries made entirely of IP roles
     ///  * an AND entry of several other providers - the service offering exactly those, whose steps the user must all
-    ///    complete. IP roles are folded in, as location can't be gained by the user. Interactive
+    ///    complete, created if there isn't one. IP roles are folded in, as location can't be gained by the user.
+    ///    Interactive
     ///  * an entry of one other provider - that provider's own service. Clickthrough or interactive
     /// </summary>
-    private List<AccessService> GetAccessServices(IReadOnlyList<RoleEntry> entries, IEnumerable<Role> customerRoles,
-        List<AccessService> customerServices)
+    private async Task<List<AccessService>> GetAccessServices(int customerId, IReadOnlyList<RoleEntry> entries,
+        IEnumerable<Role> customerRoles, List<AccessService> customerServices, CancellationToken cancellationToken)
     {
         var roleProviderIds = customerRoles.ToDictionary(r => r.Id, r => r.RoleProviderId);
         // providers offered by no service are irrelevant here, so types come from the services' providers
@@ -118,7 +124,8 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
                     interactive.Add(FindService(customerServices, gainable));
                     break;
                 default:
-                    interactive.AddRange(FindCombinedServices(customerServices, gainable));
+                    interactive.AddRange(await FindCombinedServices(customerId, customerServices, gainable,
+                        cancellationToken));
                     break;
             }
         }
@@ -130,19 +137,101 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     }
 
     /// <summary>
-    /// Find the service offering exactly <paramref name="providers"/>, for an AND entry
+    /// Find the service offering exactly <paramref name="providers"/>, for an AND entry, creating it if there isn't one
     /// </summary>
-    private IEnumerable<AccessService?> FindCombinedServices(List<AccessService> customerServices,
-        List<Guid> providers)
+    private async Task<IEnumerable<AccessService?>> FindCombinedServices(int customerId,
+        List<AccessService> customerServices, List<Guid> providers, CancellationToken cancellationToken)
     {
         var service = FindService(customerServices, providers);
         if (service != null) return [service];
 
-        // shortcut: until combined services are created when missing, fall back to each provider's own service
+        try
+        {
+            service = await CreateCombinedService(customerId, customerServices, providers, cancellationToken);
+            if (service != null) return [service];
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error creating access service for customer {CustomerId} role providers {RoleProviderIds}",
+                customerId, providers);
+        }
+
         logger.LogError(
             "Customer {CustomerId} has no access service offering exactly role providers {RoleProviderIds}, using individual services",
-            customerServices.FirstOrDefault()?.Customer, providers);
+            customerId, providers);
         return providers.Select(p => FindService(customerServices, [p]));
+    }
+
+    /// <summary>
+    /// Create an 'active' access service offering exactly <paramref name="providers"/>, named after them (e.g.
+    /// "appointment-and-entra", suffixed -2, -3.. if the name is taken) with generic wording that can be edited later.
+    /// If another request created it first, that service is returned. Null if it can't be created
+    /// </summary>
+    private async Task<AccessService?> CreateCombinedService(int customerId, List<AccessService> customerServices,
+        List<Guid> providers, CancellationToken cancellationToken)
+    {
+        var roleProviders = customerServices.SelectMany(s => s.RoleProviders)
+            .Where(p => providers.Contains(p.Id))
+            .DistinctBy(p => p.Id)
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var baseName = string.Join("-and-", roleProviders.Select(p => p.Name));
+        var takenNames = customerServices.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = baseName;
+        for (var suffix = 2; takenNames.Contains(name); suffix++) name = $"{baseName}-{suffix}";
+
+        var service = new AccessService
+        {
+            Id = Guid.NewGuid(), Customer = customerId, Name = name, Profile = AccessServiceProfiles.Active,
+            Label = new LanguageMap("en", GetCombinedLabel(roleProviders)),
+        };
+        dbContext.AccessServices.Add(service);
+        dbContext.AccessServiceRoleProviders.AddRange(roleProviders.Select(p =>
+            new AccessServiceRoleProvider { AccessServiceId = service.Id, RoleProviderId = p.Id }));
+
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            logger.LogInformation("Created access service {AccessServiceName} for customer {CustomerId}", name,
+                customerId);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+                                           { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // name taken since the services were cached, e.g. by a concurrent request or another instance
+            logger.LogInformation("Access service {AccessServiceName} for customer {CustomerId} already exists",
+                name, customerId);
+        }
+        finally
+        {
+            dbContext.ChangeTracker.Clear();
+            QueryCacheManager.ExpireTag(CacheKeys.Customer(customerId));
+        }
+
+        var current = await dbContext.AccessServices.AsNoTracking()
+            .Where(s => s.Customer == customerId)
+            .ToListAsync(cancellationToken);
+        return FindService(current, providers);
+    }
+
+    /// <summary>
+    /// Generic label from each provider's step, e.g. "Sign in and enter an appointment key"
+    /// </summary>
+    private static string GetCombinedLabel(IEnumerable<RoleProvider> roleProviders)
+    {
+        var steps = roleProviders
+            .Select(p => p.Configuration.GetConfigurationOrDefault(RoleProviderConfiguration.DefaultKey)?.Config switch
+            {
+                RoleProviderType.Oidc => "sign in",
+                RoleProviderType.Appointment => "enter an appointment key",
+                RoleProviderType.Clickthrough => "accept the terms",
+                _ => null
+            })
+            .OfType<string>()
+            .Distinct()
+            .ToList();
+        var label = string.Join(" and ", steps);
+        return label.Length == 0 ? "Complete these steps" : char.ToUpperInvariant(label[0]) + label[1..];
     }
 
     /// <summary>

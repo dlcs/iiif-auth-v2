@@ -1541,6 +1541,25 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task AccessService_ServiceCreatedByServicesDescription_RendersSteps()
+    {
+        // Arrange - an AND entry no service offers creates one
+        var services = await httpClient.GetAsync(
+            $"services/99/2/asset?roles={DatabaseFixture.AppointmentRoleUri}%2B{DatabaseFixture.OidcRoleUri}%2B{DatabaseFixture.ClickthroughRoleUri}");
+        services.StatusCode.Should().Be(HttpStatusCode.OK);
+        var created = await dbContext.AccessServices.AsNoTracking()
+            .SingleAsync(s => s.Customer == 99 && s.RoleProviders.Count == 3);
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/99/{created.Name}?origin={httpClient.BaseAddress}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        document.QuerySelector("ol").Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task AccessService_RequireAll_RendersStepsNotDone_IfNoSession()
     {
         // Act

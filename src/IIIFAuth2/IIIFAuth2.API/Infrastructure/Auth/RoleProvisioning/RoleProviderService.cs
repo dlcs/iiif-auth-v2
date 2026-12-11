@@ -7,6 +7,7 @@ using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
 using Microsoft.EntityFrameworkCore;
+using Z.EntityFramework.Plus;
 
 namespace IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning;
 
@@ -200,6 +201,13 @@ public class RoleProviderService
 
         var accessService = customerServices
             .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
+        if (accessService != null) return accessService;
+
+        // Combined services are created by /services/, possibly on another instance whose cache this doesn't share
+        var lowerName = accessServiceName.ToLowerInvariant();
+        accessService = await dbContext.AccessServices.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Customer == customerId && s.Name.ToLower() == lowerName);
+        if (accessService != null) QueryCacheManager.ExpireTag(CacheKeys.Customer(customerId));
         return accessService;
     }
 
