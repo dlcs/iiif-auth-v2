@@ -53,15 +53,10 @@ public class AccessService : IHaveCustomer
     public LanguageMap? AccessTokenErrorNote { get; set; }
     
     /// <summary>
-    /// The role-providers offered by this access service. More than 1 interactive provider renders a choice page
+    /// The role-providers offered by this access service. With more than 1 the user must complete every one of them
+    /// (e.g. sign in AND enter an appointment key), rendered as steps. Used for AND role entries
     /// </summary>
     public List<RoleProvider> RoleProviders { get; set; } = new();
-
-    /// <summary>
-    /// If true the user must complete every one of <see cref="RoleProviders"/> (e.g. sign in AND enter an appointment
-    /// key), rendered as steps. Otherwise the user picks one of them. Used for AND role entries
-    /// </summary>
-    public bool RequireAll { get; set; }
 
     /// <summary>
     /// How each of <see cref="RoleProviders"/> is presented by this access service

@@ -515,7 +515,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var response = await httpClient.GetAsync(path);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect, "returns to the steps");
         var cookieId = GetCookieId(response);
         var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.CookieId == cookieId);
         session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
@@ -529,7 +529,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         {
             Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
             Origin = httpClient.BaseAddress!.ToString(), RoleProviderId = dbFixture.OidcRoleProviderId,
-            AccessServiceId = dbFixture.AllRequiredAccessId
+            AccessServiceId = dbFixture.CombinedAccessId
         };
         await dbContext.RoleProvisionTokens.AddAsync(stateToken);
         await dbContext.SaveChangesAsync();
@@ -545,7 +545,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
 
         // Assert - returns to the steps of the service sign-in started from
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
-        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}");
+        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}");
     }
 
     [Fact]
@@ -570,7 +570,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             $"{callbackPath}?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect, "returns to the steps");
         var cookieId = GetCookieId(response);
         var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.CookieId == cookieId);
         session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
@@ -1178,23 +1178,6 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AppointmentKey_ValidKey_MultipleProviders_CreatesSessionWithAppointment()
-    {
-        // Arrange
-        var appointment =
-            await CreateAppointment(nameof(AppointmentKey_ValidKey_MultipleProviders_CreatesSessionWithAppointment));
-
-        // Act
-        var response = await PostAppointmentKey(DatabaseFixture.CombinedService, appointment.Token);
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        await AssertCloseWindow(response);
-        var sessionAppointment = await dbContext.SessionAppointments.AsNoTracking().SingleAsync();
-        sessionAppointment.AppointmentId.Should().Be(appointment.Id);
-    }
-
-    [Fact]
     public async Task AppointmentKey_ValidKey_ExistingSession_AddsAppointmentToSession()
     {
         // Arrange
@@ -1489,7 +1472,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
 
         // Act
         var response = await SendWithCookie(HttpMethod.Get,
-            $"/access/99/{DatabaseFixture.AllRequiredService}/logout", existing.CookieId);
+            $"/access/99/{DatabaseFixture.CombinedService}/logout", existing.CookieId);
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1569,8 +1552,8 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         document.QuerySelectorAll("li.done").Should().BeEmpty();
         document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>().Select(a => new Uri(a.Href).AbsolutePath)
             .Should().BeEquivalentTo(
-                $"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.OidcService}",
-                $"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.AppointmentService}");
+                $"/auth/v2/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.OidcService}",
+                $"/auth/v2/access/99/{DatabaseFixture.CombinedService}/{DatabaseFixture.AppointmentService}");
     }
 
     [Fact]
@@ -1588,7 +1571,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
         document.QuerySelectorAll("li.done").Should().ContainSingle();
         document.QuerySelectorAll("a").Cast<IHtmlAnchorElement>().Should().ContainSingle()
-            .Which.Href.Should().Contain($"/{DatabaseFixture.AllRequiredService}/{DatabaseFixture.AppointmentService}");
+            .Which.Href.Should().Contain($"/{DatabaseFixture.CombinedService}/{DatabaseFixture.AppointmentService}");
     }
 
     [Fact]
@@ -1614,12 +1597,12 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         var appointment = await CreateAppointment(nameof(AppointmentKey_RequireAll_RedirectsToSteps));
 
         // Act
-        var response = await PostAppointmentKey(DatabaseFixture.AllRequiredService, appointment.Token);
+        var response = await PostAppointmentKey(DatabaseFixture.CombinedService, appointment.Token);
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
         var location = response.Headers.Location!;
-        location.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}", "returns to steps");
+        location.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}", "returns to steps");
         Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query)["origin"].ToString()
             .Should().Be(httpClient.BaseAddress!.ToString());
         (await dbContext.SessionAppointments.AsNoTracking().SingleAsync()).AppointmentId.Should().Be(appointment.Id);
@@ -1647,12 +1630,12 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
 
         // Act
         var response = await SendWithCookie(HttpMethod.Get, 
-            $"/access/99/{DatabaseFixture.AllRequiredService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}",
+            $"/access/99/{DatabaseFixture.CombinedService}/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}",
             existing.CookieId);
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
-        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.AllRequiredService}");
+        response.Headers.Location!.AbsolutePath.Should().Be($"/auth/v2/access/99/{DatabaseFixture.CombinedService}");
         var session = await dbContext.SessionUsers.AsNoTracking().Include(s => s.SessionAppointments)
             .SingleAsync(su => su.CookieId == existing.CookieId);
         session.Roles.Should().BeEquivalentTo(DatabaseFixture.OidcRoleUri);
@@ -1660,7 +1643,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     private string AllRequiredPath() =>
-        $"/access/99/{DatabaseFixture.AllRequiredService}?origin={httpClient.BaseAddress}";
+        $"/access/99/{DatabaseFixture.CombinedService}?origin={httpClient.BaseAddress}";
 
     private Task<HttpResponseMessage> SendWithCookie(HttpMethod method, string path, string cookieId)
     {

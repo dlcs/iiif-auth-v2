@@ -249,7 +249,7 @@ public class CustomerCreatedMessageHandlerTests
     private async Task ShouldOnlyContainSeededAccessServices()
         => (await dbContext.AccessServices.Select(a => a.Id).ToListAsync())
             .Should().BeEquivalentTo([dbFixture.ClickthroughAccessId, dbFixture.OidcAccessId, dbFixture.IpRestrictionAccessId,
-                dbFixture.AppointmentAccessId, dbFixture.CombinedAccessId, dbFixture.AllRequiredAccessId]);
+                dbFixture.AppointmentAccessId, dbFixture.CombinedAccessId]);
 
     private async Task ShouldHaveDefaultRecordCounts(int customerId, int expected)
     {

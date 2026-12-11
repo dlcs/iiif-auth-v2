@@ -8,31 +8,19 @@
 </head>
 <body>
 <h1>@Model.Title</h1>
-@if (Model.RequireAll)
-{
-    <p>Complete every step to continue.</p>
-    <ol>
-        @foreach (var option in Model.Options)
+<p>Complete every step to continue.</p>
+<ol>
+    @foreach (var option in Model.Options)
+    {
+        if (option.Done)
         {
-            if (option.Done)
-            {
-                <li class="done">@option.Label (done)</li>
-            }
-            else
-            {
-                <li><a href="@option.Uri">@option.Label</a></li>
-            }
+            <li class="done">@option.Label (done)</li>
         }
-    </ol>
-}
-else
-{
-    <ul>
-        @foreach (var option in Model.Options)
+        else
         {
             <li><a href="@option.Uri">@option.Label</a></li>
         }
-    </ul>
-}
+    }
+</ol>
 </body>
 </html>

@@ -71,10 +71,6 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("profile");
 
-                    b.Property<bool>("RequireAll")
-                        .HasColumnType("boolean")
-                        .HasColumnName("require_all");
-
                     b.HasKey("Id")
                         .HasName("pk_access_services");
 
