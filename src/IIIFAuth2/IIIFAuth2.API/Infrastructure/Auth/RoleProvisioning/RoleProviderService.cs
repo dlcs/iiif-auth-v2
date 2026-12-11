@@ -115,7 +115,7 @@ public class RoleProviderService
     /// <summary>
     /// Handle the callback from an identity provider. <paramref name="callbackName"/> is the role-provider's name, or
     /// for callbacks registered before they were per role-provider, the name of an access service offering it.
-    /// Returns null if the access service isn't found
+    /// Returns null if the access service of a known token isn't found
     /// </summary>
     public async Task<HandleRoleProvisionResponse?> HandleOidcCallback(int customerId, string callbackName,
         string roleProvisionToken, string authCode, CancellationToken cancellationToken = default)
@@ -126,13 +126,21 @@ public class RoleProviderService
             .Where(t => t.Id == roleProvisionToken && t.Customer == customerId)
             .Select(t => new { t.RoleProviderId, t.AccessServiceId, t.Origin })
             .SingleOrDefaultAsync(cancellationToken);
-        var accessService = token?.AccessServiceId == null
+        if (token == null)
+        {
+            // e.g. expired and cleaned up. The callback name may be a provider's, so it can't identify a service
+            logger.LogInformation("Received unknown state token {Token} in OIDC callback {CallbackName}",
+                roleProvisionToken, callbackName);
+            return HandleRoleProvisionResponse.Error("Auth code invalid");
+        }
+
+        var accessService = token.AccessServiceId == null
             ? await GetAccessServices(customerId, callbackName)
             : (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
             .SingleOrDefault(s => s.Id == token.AccessServiceId);
         if (accessService == null) return null;
 
-        var tokenProviderId = token?.RoleProviderId;
+        var tokenProviderId = token.RoleProviderId;
         var oidcProviders = GetProviderConfigurationsForHost(accessService)
             .Where(p => p.Configuration is OidcConfiguration)
             .Where(p => tokenProviderId == null || p.RoleProvider.Id == tokenProviderId)
@@ -158,7 +166,7 @@ public class RoleProviderService
         var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvider.Id, roleProvisionToken,
             authCode, urlPathProvider.GetOAuthCallbackPath(customerId, callbackName), providerConfiguration,
             cancellationToken);
-        return token == null ? result : ReturnToSteps(accessService, result, new Uri(token.Origin));
+        return ReturnToSteps(accessService, result, new Uri(token.Origin));
     }
 
     /// <summary>

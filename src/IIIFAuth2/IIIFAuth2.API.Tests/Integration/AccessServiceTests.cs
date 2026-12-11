@@ -703,16 +703,17 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_OAuth2Callback_Returns404_IfAccessServiceNotFound()
+    public async Task AccessService_OAuth2Callback_ReturnsWindowClose_IfStateUnknown_AndNameNotAService()
     {
-        // Arrange
+        // Arrange - a callback name can be a provider's, which isn't a service, so an unknown state is an error not 404
         const string path = "/access/99/foo/oauth2/callback?state=value&code=12345";
             
         // Act
         var response = await httpClient.GetAsync(path);
             
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCloseWindow(response);
     }
     
     [Fact]
