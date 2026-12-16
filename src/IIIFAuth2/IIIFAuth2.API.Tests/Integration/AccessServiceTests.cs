@@ -822,6 +822,33 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         token.Origin.Should().Be("http://whatever.here/");
         token.Used.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task AccessService_OAuth2Callback_SignificantGestureToken_RecordsStateTokenService()
+    {
+        // Arrange
+        var stateToken = new RoleProvisionToken
+        {
+            Id = ExpiringToken.GenerateNewToken(DateTime.UtcNow), Customer = 99, Used = false,
+            Origin = "http://whatever.here", RoleProviderId = dbFixture.OidcRoleProviderId,
+            AccessServiceId = dbFixture.OidcAccessId
+        };
+        await dbContext.RoleProvisionTokens.AddAsync(stateToken);
+        await dbContext.SaveChangesAsync();
+        const string code = nameof(AccessService_OAuth2Callback_SignificantGestureToken_RecordsStateTokenService);
+        A.CallTo(() => AuthClient.GetDlcsRolesForCode(A<OidcConfiguration>._, A<Uri>._, code, A<CancellationToken>._))
+            .Returns(new List<string> { DatabaseFixture.OidcRoleUri });
+
+        // Act
+        var response = await httpClient.GetAsync(
+            $"/access/99/oidc/oauth2/callback?state={Uri.EscapeDataString(stateToken.Id)}&code={code}");
+
+        // Assert
+        var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
+        var gestureToken = ((IHtmlInputElement)document.QuerySelector("form>#SingleUseToken")!).Value;
+        (await dbContext.RoleProvisionTokens.AsNoTracking().SingleAsync(t => t.Id == gestureToken))
+            .AccessServiceId.Should().Be(dbFixture.OidcAccessId);
+    }
     
     [Fact]
     public async Task AccessService_OAuth2Callback_CreatesSessionAndSetsCookie_IfSameHost()
@@ -1599,6 +1626,53 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         response.Headers.Should().ContainKey("Set-Cookie");
         var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.Customer == customer);
         session.ProviderRoles[clickthroughId].Should().Equal($"http://dlcs.test/{customer}/click");
+
+        // the steps page it returns to shows the clickthrough step done (test host has no /auth/v2 path base)
+        var steps = await SendWithCookie(HttpMethod.Get,
+            response.Headers.Location.PathAndQuery.Replace("/auth/v2", ""), session.CookieId, customer);
+        var stepsDocument = new HtmlParser().ParseDocument(await steps.Content.ReadAsStreamAsync());
+        stepsDocument.QuerySelectorAll("ol>li.done").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task SignificantGesture_ClosesWindow_IfTokenServiceHasOneProvider()
+    {
+        // Arrange - a single-provider service records itself on the token too
+        var gesturePage = await httpClient.GetAsync("/access/99/clickthrough?origin=http://whatever.here");
+        var document = new HtmlParser().ParseDocument(await gesturePage.Content.ReadAsStreamAsync());
+        var singleUseToken = ((IHtmlInputElement)document.QuerySelector("form>#SingleUseToken")!).Value;
+        (await dbContext.RoleProvisionTokens.AsNoTracking().SingleAsync(t => t.Id == singleUseToken))
+            .AccessServiceId.Should().Be(dbFixture.ClickthroughAccessId);
+
+        // Act
+        var response = await httpClient.PostAsync("/access/99/gesture",
+            new FormUrlEncodedContent([new KeyValuePair<string, string>("singleUseToken", singleUseToken)]));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.Should().ContainKey("Set-Cookie");
+        await AssertCloseWindow(response);
+    }
+
+    [Fact]
+    public async Task SignificantGesture_ClosesWindow_IfTokenServiceNotFound()
+    {
+        // Arrange - e.g. the service was deleted after the gesture page rendered
+        var token = CreateToken(ExpiringToken.GenerateNewToken(DateTime.UtcNow.AddHours(1)), false,
+            [DatabaseFixture.ClickthroughRoleUri]);
+        token.RoleProviderId = dbFixture.ClickthroughRoleProviderId;
+        token.AccessServiceId = Guid.NewGuid();
+        await dbContext.RoleProvisionTokens.AddAsync(token);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.PostAsync("/access/99/gesture",
+            new FormUrlEncodedContent([new KeyValuePair<string, string>("singleUseToken", token.Id)]));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.Should().ContainKey("Set-Cookie");
+        await AssertCloseWindow(response);
     }
 
     [Fact]

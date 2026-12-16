@@ -81,7 +81,9 @@ public class AccessController : AuthBaseController
             var initiate = new HandleRoleProvisionToken(singleUseToken);
             var result = await Mediator.Send(initiate, cancellationToken);
 
-            return result.StepsUri != null ? Redirect(result.StepsUri.ToString()) : View("CloseWindow", result.ErrorMessage);
+            return result.StepsUri != null
+                ? Redirect(result.StepsUri.ToString())
+                : View("CloseWindow", result.ErrorMessage);
         });
     }
 

@@ -26,11 +26,13 @@ public class HandleSignificantGestureHandler : IRequestHandler<HandleRoleProvisi
 {
     private readonly SessionManagementService sessionManagementService;
     private readonly RoleProviderService roleProviderService;
+    private readonly ILogger<HandleSignificantGestureHandler> logger;
     private const string InvalidTokenError = "Token invalid or expired";
 
     public HandleSignificantGestureHandler(SessionManagementService sessionManagementService,
-        RoleProviderService roleProviderService)
+        RoleProviderService roleProviderService, ILogger<HandleSignificantGestureHandler> logger)
     {
+        this.logger = logger;
         this.sessionManagementService = sessionManagementService;
         this.roleProviderService = roleProviderService;
     }
@@ -42,6 +44,15 @@ public class HandleSignificantGestureHandler : IRequestHandler<HandleRoleProvisi
             await sessionManagementService.TryCreateSessionFromToken(request.SingleUseToken, cancellationToken);
         if (!result.Success) return new SignificantGestureResult(InvalidTokenError);
 
-        return new SignificantGestureResult(null, await roleProviderService.GetStepsUri(result.Value!));
+        try
+        {
+            return new SignificantGestureResult(null, await roleProviderService.GetStepsUri(result.Value!));
+        }
+        catch (Exception ex)
+        {
+            // the cookie is issued, closing the window lets the viewer carry on rather than showing an error
+            logger.LogError(ex, "Error finding steps page for token {Token}", request.SingleUseToken);
+            return new SignificantGestureResult(null);
+        }
     }
 }

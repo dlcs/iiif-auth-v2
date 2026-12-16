@@ -130,8 +130,8 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Attempt to create a new session using provided token. This can fail if token has been used, is expired or not
-    /// known
+    /// Attempt to grant the provided token's roles, creating a session if there isn't one, and return the token. This
+    /// can fail if token has been used, is expired or not known
     /// </summary>
     public async Task<ResultStatus<RoleProvisionToken>> TryCreateSessionFromToken(string roleProvisionToken,
         CancellationToken cancellationToken)
