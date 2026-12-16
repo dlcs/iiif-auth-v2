@@ -145,9 +145,9 @@ public class AccessController : AuthBaseController
                 return View("SignificantGesture", provisionRoleResponse.SignificantGestureModel);
             }
 
-            if (provisionRoleResponse.ProviderChoiceModel != null)
+            if (provisionRoleResponse.StepsModel != null)
             {
-                return View("ProviderChoice", provisionRoleResponse.ProviderChoiceModel);
+                return View("Steps", provisionRoleResponse.StepsModel);
             }
 
             if (provisionRoleResponse.AppointmentKeyModel != null)

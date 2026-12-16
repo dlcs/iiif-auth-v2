@@ -1,4 +1,4 @@
-@model IIIFAuth2.API.Infrastructure.Auth.Models.ProviderChoiceModel
+@model IIIFAuth2.API.Infrastructure.Auth.Models.StepsModel
 
 <!DOCTYPE html>
 
@@ -10,20 +10,20 @@
 <h1>@Model.Title</h1>
 <p>Complete every step to continue.</p>
 <ol>
-    @foreach (var option in Model.Options)
+    @foreach (var step in Model.Steps)
     {
-        if (option.Done)
+        if (step.Done)
         {
-            <li class="done">@option.Label (done)</li>
+            <li class="done">@step.Label (done)</li>
         }
         else
         {
             <li>
-                @foreach (var paragraph in option.Terms ?? [])
+                @foreach (var paragraph in step.Terms ?? [])
                 {
                     <p class="terms">@paragraph</p>
                 }
-                <a href="@option.Uri">@option.Label</a>
+                <a href="@step.Uri">@step.Label</a>
             </li>
         }
     }

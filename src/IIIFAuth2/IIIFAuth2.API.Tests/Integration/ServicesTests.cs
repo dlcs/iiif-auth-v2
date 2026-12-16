@@ -499,13 +499,15 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     [InlineData(9319, "ip:room,appt", new[] { "on-site", "appt" })]
     [InlineData(9320, "click%2Bentra", new[] { "click-entra" })]
     [InlineData(9321, "click,entra", new[] { "entra", "click" })]
+    [InlineData(9322, "ip:room%2Bip:hall,appt", new[] { "appt" })]
+    [InlineData(9323, "ip:room%2Bip:hall,ip:hall", new[] { "hall" })]
     public async Task GetServicesDescription_ServicePerOrEntry_CombinedServicePerAndEntry(int customer, string roles,
         string[] expected)
     {
         // Customer per case as records are cached
         await AddProviderSet(customer, ("entra", ["entra"]), ("appt", ["appt"]), ("okta", ["okta"]),
             ("click", ["click"]), ("all", ["entra", "appt"]), ("click-entra", ["click", "entra"]),
-            ("on-site", ["ip:room"]));
+            ("on-site", ["ip:room"]), ("hall", ["ip:hall"]));
 
         var ids = await GetServiceIds(customer, roles);
 

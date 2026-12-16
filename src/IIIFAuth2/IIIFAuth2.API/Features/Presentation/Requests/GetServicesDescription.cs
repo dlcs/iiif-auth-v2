@@ -78,7 +78,7 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     /// <summary>
     /// Get access services for the requested role entries. Each OR entry gets its own service, as any one of them grants
     /// access, ordered external, interactive then clickthrough (some clients only use the first 'active' service):
-    ///  * external - one per IpRestriction provider, for entries made entirely of IP roles
+    ///  * external - for entries of one IpRestriction provider. Entries needing several locations are ignored
     ///  * an AND entry of several other providers - the service offering exactly those, whose steps the user must all
     ///    complete, created if there isn't one. IP roles are folded in, as location can't be gained by the user.
     ///    Interactive
@@ -118,8 +118,13 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             var gainable = providers.Where(p => providerTypes[p] != RoleProviderType.IpRestriction).ToList();
             switch (gainable)
             {
+                case [] when providers.Count > 1:
+                    // being in several places at once can't be achieved, and their external services would read as OR
+                    logger.LogWarning("Customer {CustomerId} role entry {RoleEntry} needs several IP locations, ignored",
+                        customerId, string.Join("+", entry.Roles));
+                    break;
                 case []:
-                    external.AddRange(providers.Select(p => FindService(customerServices, [p])));
+                    external.Add(FindService(customerServices, providers));
                     break;
                 case [var single] when providerTypes[single] == RoleProviderType.Clickthrough:
                     clickthrough.Add(FindService(customerServices, gainable));

@@ -19,7 +19,7 @@ public class RoleProviderService
     public const string DefaultSignInLabel = "Sign in";
     public const string DefaultAppointmentLabel = "Enter an appointment key";
     public const string DefaultClickthroughLabel = "Accept the terms";
-    public const string DefaultChoiceTitle = "Complete these steps to continue";
+    public const string DefaultStepsTitle = "Complete these steps to continue";
 
     private readonly AuthServicesContext dbContext;
     private readonly ClickThroughProviderHandler clickthroughRoleHandler;
@@ -70,7 +70,7 @@ public class RoleProviderService
         // Steps whenever the service offers several, even if only one is configured for this host, as completing a
         // step returns to the steps (opening that one provider directly would return to itself)
         if (roleProviderName == null && accessService.RoleProviders.Count > 1 && providers.Count > 0)
-            return await GetProviderChoice(accessService, providers, requestOrigin, cancellationToken);
+            return await GetSteps(accessService, providers, requestOrigin, cancellationToken);
 
         switch (providers.Count)
         {
@@ -79,7 +79,7 @@ public class RoleProviderService
                     accessService.Id, roleProviderName);
                 return null;
             case > 1:
-                return await GetProviderChoice(accessService, providers, requestOrigin, cancellationToken);
+                return await GetSteps(accessService, providers, requestOrigin, cancellationToken);
         }
 
         var (roleProvider, providerConfiguration) = providers[0];
@@ -224,7 +224,7 @@ public class RoleProviderService
     /// step is marked done if the current session has its roles or appointments, and once every step is done the
     /// request is handled
     /// </summary>
-    private async Task<HandleRoleProvisionResponse> GetProviderChoice(AccessService accessService,
+    private async Task<HandleRoleProvisionResponse> GetSteps(AccessService accessService,
         List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers, Uri requestOrigin,
         CancellationToken cancellationToken)
     {
@@ -235,7 +235,7 @@ public class RoleProviderService
         var customerServices =
             (await dbContext.AccessServices.GetCachedCustomerRecords(accessService.Customer, CacheKeys.AccessService))
             .ToList();
-        var options = new List<ProviderChoiceOption>();
+        var steps = new List<StepModel>();
         foreach (var (roleProvider, configuration) in providers
                      .OrderBy(p => links.GetValueOrDefault(p.RoleProvider.Id)?.Ordinal ?? int.MaxValue)
                      .ThenBy(p => p.RoleProvider.Name, StringComparer.OrdinalIgnoreCase))
@@ -268,15 +268,15 @@ public class RoleProviderService
             var terms = configuration is ClickthroughConfiguration clickthroughConfiguration
                 ? GetTerms(ownService, clickthroughConfiguration)
                 : [];
-            options.Add(new ProviderChoiceOption(label, new Uri(uri), doneProviders.Contains(roleProvider.Id), terms));
+            steps.Add(new StepModel(label, new Uri(uri), doneProviders.Contains(roleProvider.Id), terms));
         }
 
-        if (options.Count > 0 && options.All(o => o.Done))
+        if (steps.Count > 0 && steps.All(s => s.Done))
             return HandleRoleProvisionResponse.Handled();
 
-        var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultChoiceTitle;
-        return HandleRoleProvisionResponse.ProviderChoice(
-            new ProviderChoiceModel(title, options));
+        var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultStepsTitle;
+        return HandleRoleProvisionResponse.Steps(
+            new StepsModel(title, steps));
     }
 
     private static string? FirstValue(IIIF.Presentation.V3.Strings.LanguageMap? map)

@@ -37,9 +37,9 @@ public class HandleRoleProvisionResponse
     public AppointmentKeyModel? AppointmentKeyModel { get; private init; }
 
     /// <summary>
-    /// If set the user needs to choose a role provider
+    /// If set the user needs to complete the steps of an access service with several role providers
     /// </summary>
-    public ProviderChoiceModel? ProviderChoiceModel { get; private init; }
+    public StepsModel? StepsModel { get; private init; }
 
     public static HandleRoleProvisionResponse Handled() => new() { RoleProvisionHandled = true };
 
@@ -49,8 +49,8 @@ public class HandleRoleProvisionResponse
     public static HandleRoleProvisionResponse AppointmentKey(AppointmentKeyModel model) => new()
         { AppointmentKeyModel = model };
 
-    public static HandleRoleProvisionResponse ProviderChoice(ProviderChoiceModel model) => new()
-        { ProviderChoiceModel = model };
+    public static HandleRoleProvisionResponse Steps(StepsModel model) => new()
+        { StepsModel = model };
 
     public static HandleRoleProvisionResponse Redirect(Uri redirectUri) =>
         new() { RedirectUri = redirectUri, RequiresRedirect = true };

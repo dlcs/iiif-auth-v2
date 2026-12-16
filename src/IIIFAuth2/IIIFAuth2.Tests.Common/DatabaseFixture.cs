@@ -239,7 +239,7 @@ public class DatabaseFixture : IAsyncLifetime
     public AuthServicesContext CreateNewAuthServiceContext()
         => new(
             new DbContextOptionsBuilder<AuthServicesContext>()
-                .UseNpgsql(ConnectionString)
+                .UseNpgsql(ConnectionString, AuthServicesContextConfiguration.UseSingleQuery)
                 .UseSnakeCaseNamingConvention()
                 .Options
         );

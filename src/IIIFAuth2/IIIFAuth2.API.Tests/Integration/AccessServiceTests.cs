@@ -365,7 +365,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
-    public async Task AccessService_MultipleProviders_RendersProviderChoice()
+    public async Task AccessService_MultipleProviders_RendersSteps()
     {
         // Arrange
         var origin = httpClient.BaseAddress!.ToString();
