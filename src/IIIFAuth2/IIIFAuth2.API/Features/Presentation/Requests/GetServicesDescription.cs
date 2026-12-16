@@ -116,13 +116,16 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
 
             var providers = resolved.Distinct().ToList();
             var gainable = providers.Where(p => providerTypes[p] != RoleProviderType.IpRestriction).ToList();
+            if (providers.Count - gainable.Count > 1)
+            {
+                // being in several places at once can't be achieved, and their external services would read as OR
+                logger.LogWarning("Customer {CustomerId} role entry {RoleEntry} needs several IP locations, ignored",
+                    customerId, string.Join("+", entry.Roles));
+                continue;
+            }
+
             switch (gainable)
             {
-                case [] when providers.Count > 1:
-                    // being in several places at once can't be achieved, and their external services would read as OR
-                    logger.LogWarning("Customer {CustomerId} role entry {RoleEntry} needs several IP locations, ignored",
-                        customerId, string.Join("+", entry.Roles));
-                    break;
                 case []:
                     external.Add(FindService(customerServices, providers));
                     break;

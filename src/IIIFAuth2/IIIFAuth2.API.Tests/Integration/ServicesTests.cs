@@ -501,6 +501,7 @@ public class ServicesTests : IClassFixture<AuthWebApplicationFactory>
     [InlineData(9321, "click,entra", new[] { "entra", "click" })]
     [InlineData(9322, "ip:room%2Bip:hall,appt", new[] { "appt" })]
     [InlineData(9323, "ip:room%2Bip:hall,ip:hall", new[] { "hall" })]
+    [InlineData(9324, "ip:room%2Bip:hall%2Bappt,entra", new[] { "entra" })]
     public async Task GetServicesDescription_ServicePerOrEntry_CombinedServicePerAndEntry(int customer, string roles,
         string[] expected)
     {
