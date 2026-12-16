@@ -72,14 +72,15 @@ public class OidcRoleProviderHandler
             return HandleRoleProvisionResponse.Error("Auth code invalid");
         }
 
-        var requestUri = new Uri(validateTokenResult.Value!.Origin);
+        var token = validateTokenResult.Value!;
+        var requestUri = new Uri(token.Origin);
 
         // Get DLCS roles from authcode
         var roles = await auth0Client.GetDlcsRolesForCode(configuration, callbackUrl, authCode, cancellationToken);
 
         if (roles.IsNullOrEmpty()) return HandleRoleProvisionResponse.Error("Unable to get DLCS roles for user");
 
-        return await roleProvisionGranter.CompleteRequest(customerId, roleProviderId, requestUri,
+        return await roleProvisionGranter.CompleteRequest(customerId, roleProviderId, token.AccessServiceId, requestUri,
             configuration,
             () => Task.FromResult(roles), cancellationToken);
     }

@@ -33,11 +33,13 @@ public class RoleProvisionGranter
     /// <summary>
     /// Handle the role provisioning request - this will either request a significant gesture from the user or issue
     /// a cookie. Roles are recorded as granted by <paramref name="roleProviderId"/> on the user's current session, if
-    /// they have one.
+    /// they have one. <paramref name="accessServiceId"/> is recorded on a significant gesture token, to return to the
+    /// service's steps page after the gesture.
     /// </summary>
     public async Task<HandleRoleProvisionResponse> CompleteRequest(
         int customerId,
         Guid roleProviderId,
+        Guid? accessServiceId,
         Uri requestOrigin,
         IInteractiveProviderConfiguration providerConfiguration,
         Func<Task<IReadOnlyCollection<string>>> getRolesToBeGranted,
@@ -54,17 +56,19 @@ public class RoleProvisionGranter
         }
 
         // We need to capture a significant gesture on this domain before we can issue a cookie
-        var gestureModel = await GetSignificantGestureModel(customerId, roleProviderId, roles,
+        var gestureModel = await GetSignificantGestureModel(customerId, roleProviderId, accessServiceId, roles,
             requestOrigin.ToString(), providerConfiguration, cancellationToken);
         return HandleRoleProvisionResponse.SignificantGesture(gestureModel);
     }
 
     private async Task<SignificantGestureModel> GetSignificantGestureModel(int customerId, Guid roleProviderId,
+        Guid? accessServiceId,
         IReadOnlyCollection<string> roles,
         string origin, IInteractiveProviderConfiguration configuration, CancellationToken cancellationToken)
     {
         var expiringToken =
-            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, roleProviderId, null,
+            await sessionManagementService.CreateRoleProvisionToken(customerId, roles, origin, roleProviderId,
+                accessServiceId,
                 cancellationToken);
         var relativePath = urlPathProvider.GetGesturePostbackRelativePath(customerId);
         var gestureModel = new SignificantGestureModel(

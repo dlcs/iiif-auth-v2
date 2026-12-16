@@ -133,21 +133,21 @@ public class SessionManagementService : SessionManagerBase
     /// Attempt to create a new session using provided token. This can fail if token has been used, is expired or not
     /// known
     /// </summary>
-    public async Task<ResultStatus<SessionUser>> TryCreateSessionFromToken(string roleProvisionToken,
+    public async Task<ResultStatus<RoleProvisionToken>> TryCreateSessionFromToken(string roleProvisionToken,
         CancellationToken cancellationToken)
     {
         try
         {
             var token =
                 await TryGetValidUnusedRoleProvisionToken(roleProvisionToken, cancellationToken: cancellationToken);
-            if (token == null) return ResultStatus<SessionUser>.Unsuccessful();
+            if (token == null) return ResultStatus<RoleProvisionToken>.Unsuccessful();
 
             // session + token
             const int expectedRowCount = 2;
-            var sessionUser = await GrantRolesAndIssueCookie(token.Customer, token.RoleProviderId, token.Roles,
+            await GrantRolesAndIssueCookie(token.Customer, token.RoleProviderId, token.Roles,
                 token.Origin, "Grant roles from token", expectedRowCount, cancellationToken);
             Logger.LogDebug("Successfully created Session for token: {Token}", roleProvisionToken);
-            return ResultStatus<SessionUser>.Successful(sessionUser);
+            return ResultStatus<RoleProvisionToken>.Successful(token);
         }
         catch (DbUpdateConcurrencyException dbEx)
         {
@@ -158,7 +158,7 @@ public class SessionManagementService : SessionManagerBase
             Logger.LogError(ex, "Unexpected error creating session user from token {Token}", roleProvisionToken);
         }
         
-        return ResultStatus<SessionUser>.Unsuccessful();
+        return ResultStatus<RoleProvisionToken>.Unsuccessful();
     }
 
     /// <summary>

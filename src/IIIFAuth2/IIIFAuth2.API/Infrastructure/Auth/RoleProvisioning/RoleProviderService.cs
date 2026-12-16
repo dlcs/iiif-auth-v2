@@ -207,16 +207,27 @@ public class RoleProviderService
     /// A step of a service requiring all its providers is done, return to the service's steps page (which closes the
     /// window once every step is done) rather than closing the window
     /// </summary>
-    /// <remarks>
-    /// shortcut: a sign-in needing a significant gesture (origin not on a controlled domain) still closes the window
-    /// after the gesture, the user reopens the service to continue. Carry the steps uri on the token if that's common
-    /// </remarks>
+    /// <remarks>A step needing a significant gesture returns via <see cref="GetStepsUri"/> after the gesture</remarks>
     private HandleRoleProvisionResponse ReturnToSteps(AccessService accessService, HandleRoleProvisionResponse result,
         Uri requestOrigin)
         => accessService.RoleProviders.Count > 1 && result.RoleProvisionHandled
-            ? HandleRoleProvisionResponse.Redirect(new Uri(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
-                urlPathProvider.GetAccessServicePath(accessService).ToString(), "origin", requestOrigin.ToString())))
+            ? HandleRoleProvisionResponse.Redirect(StepsUri(accessService, requestOrigin.ToString()))
             : result;
+
+    /// <summary>
+    /// Get the steps page to return to after a significant gesture, if the gesture's token was for a step of a service
+    /// requiring all of its providers. The token is server-side so nothing here comes from the posted form
+    /// </summary>
+    public async Task<Uri?> GetStepsUri(RoleProvisionToken token)
+    {
+        if (token.AccessServiceId is not { } accessServiceId) return null;
+        var accessService = await AccessServiceLookup.GetById(dbContext, token.Customer, accessServiceId);
+        return accessService?.RoleProviders.Count > 1 ? StepsUri(accessService, token.Origin) : null;
+    }
+
+    private Uri StepsUri(AccessService accessService, string origin)
+        => new(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+            urlPathProvider.GetAccessServicePath(accessService).ToString(), "origin", origin));
 
     /// <summary>
     /// Offer a step per Oidc, Appointment or Clickthrough provider, labelled and ordered by the access service's link to
@@ -275,8 +286,7 @@ public class RoleProviderService
             return HandleRoleProvisionResponse.Handled();
 
         var title = accessService.Label?.Values.FirstOrDefault()?.FirstOrDefault() ?? DefaultStepsTitle;
-        return HandleRoleProvisionResponse.Steps(
-            new StepsModel(title, steps));
+        return HandleRoleProvisionResponse.Steps(new StepsModel(title, steps));
     }
 
     private static string? FirstValue(IIIF.Presentation.V3.Strings.LanguageMap? map)

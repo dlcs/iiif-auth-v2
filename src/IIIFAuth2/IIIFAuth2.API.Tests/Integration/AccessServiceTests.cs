@@ -1579,6 +1579,29 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     }
 
     [Fact]
+    public async Task AccessService_Steps_ClickthroughStep_ReturnsToSteps_AfterSignificantGesture()
+    {
+        // Arrange - origin not on a controlled domain, so the step needs a significant gesture
+        const int customer = 9408;
+        var (clickthroughId, _) = await AddClickthroughAndOidc(customer);
+        var gesturePage = await httpClient.GetAsync($"/access/{customer}/click-and-oidc/click?origin=http://whatever.here");
+        var document = new HtmlParser().ParseDocument(await gesturePage.Content.ReadAsStreamAsync());
+        var singleUseToken = ((IHtmlInputElement)document.QuerySelector("form>#SingleUseToken")!).Value;
+
+        // Act
+        var response = await httpClient.PostAsync($"/access/{customer}/gesture",
+            new FormUrlEncodedContent([new KeyValuePair<string, string>("singleUseToken", singleUseToken)]));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.PathAndQuery.Should()
+            .Be($"/auth/v2/access/{customer}/click-and-oidc?origin=http%3A%2F%2Fwhatever.here%2F");
+        response.Headers.Should().ContainKey("Set-Cookie");
+        var session = await dbContext.SessionUsers.AsNoTracking().SingleAsync(su => su.Customer == customer);
+        session.ProviderRoles[clickthroughId].Should().Equal($"http://dlcs.test/{customer}/click");
+    }
+
+    [Fact]
     public async Task AccessService_Steps_ClosesWindow_IfClickthroughAndSignInDone()
     {
         // Arrange
