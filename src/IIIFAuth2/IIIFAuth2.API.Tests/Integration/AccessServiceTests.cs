@@ -1576,15 +1576,58 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         // Act
         var response = await httpClient.GetAsync($"/access/9403/click-and-oidc?origin={httpClient.BaseAddress}");
 
-        // Assert - HTML stripped from the note, steps ordered by provider name
+        // Assert - steps ordered by provider name
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var document = new HtmlParser().ParseDocument(await response.Content.ReadAsStreamAsync());
         var steps = document.QuerySelectorAll("ol>li").ToList();
         steps.Should().HaveCount(2);
-        steps[0].QuerySelectorAll("p.terms").Select(p => p.TextContent).Should()
+        steps[0].QuerySelectorAll("div.terms").Select(p => p.TextContent).Should()
             .Equal("Terms heading", "Agree to these terms & conditions");
+        steps[0].QuerySelector("div.terms b")!.TextContent.Should().Be("these");
         steps[0].QuerySelector("a")!.TextContent.Should().Be("Accept and open");
         steps[1].QuerySelector("a")!.TextContent.Should().Be(RoleProviderService.DefaultSignInLabel);
+    }
+
+    [Fact]
+    public async Task AccessService_Steps_ClickthroughTerms_KeepLinks_AndRemoveUnsafeMarkup()
+    {
+        // Arrange - shaped like a production note: lists aren't in the IIIF subset, so only their text is kept
+        const int customer = 9409;
+        await AddClickthroughAndOidc(customer, note:
+            "<span>Content may: <ul><li>be upsetting</li><li>be explicit</li></ul>See our " +
+            "<a href=\"https://example.org/policy.pdf\" onclick=\"alert(1)\">Access Policy</a>." +
+            "<script>alert(2)</script><a href=\"javascript:alert(3)\">x</a></span>");
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/{customer}/click-and-oidc?origin={httpClient.BaseAddress}");
+
+        // Assert
+        var html = await response.Content.ReadAsStringAsync();
+        var note = new HtmlParser().ParseDocument(html).QuerySelectorAll("div.terms")[1];
+        note.TextContent.Should().Contain("be upsetting be explicit");
+        var link = note.QuerySelector("a[href='https://example.org/policy.pdf']");
+        link!.TextContent.Should().Be("Access Policy");
+        link.HasAttribute("onclick").Should().BeFalse();
+        note.QuerySelector("script").Should().BeNull();
+        note.QuerySelectorAll("a").Should().OnlyContain(a => a.GetAttribute("href") != "javascript:alert(3)");
+        html.Should().NotContain("onclick").And.NotContain("javascript:").And.NotContain("<script");
+    }
+
+    [Fact]
+    public async Task AccessService_Steps_ClickthroughTerms_PlainTextIsSanitisedToo()
+    {
+        // Arrange - not wrapped in a tag, so would bypass the sanitiser with its default options
+        const int customer = 9410;
+        await AddClickthroughAndOidc(customer, note: "Terms apply <img src=x onerror=alert(1)> & more");
+
+        // Act
+        var response = await httpClient.GetAsync($"/access/{customer}/click-and-oidc?origin={httpClient.BaseAddress}");
+
+        // Assert
+        var html = await response.Content.ReadAsStringAsync();
+        html.Should().NotContain("onerror");
+        new HtmlParser().ParseDocument(html).QuerySelectorAll("div.terms")[1].TextContent.Should()
+            .Contain("Terms apply").And.Contain("& more");
     }
 
     [Fact]
@@ -1743,7 +1786,8 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
     /// offering both. Customer specific to the test as records are cached
     /// </summary>
     private async Task<(Guid ClickthroughId, Guid OidcId)> AddClickthroughAndOidc(int customer,
-        string oidcHost = RoleProviderConfiguration.DefaultKey)
+        string oidcHost = RoleProviderConfiguration.DefaultKey,
+        string note = "<p>Agree to <b>these</b> terms &amp; conditions</p>")
     {
         var clickthrough = new RoleProvider
         {
@@ -1767,7 +1811,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
             {
                 Id = Guid.NewGuid(), Customer = customer, Name = "click", Profile = AccessServiceProfiles.Active,
                 Heading = new LanguageMap("en", "Terms heading"),
-                Note = new LanguageMap("en", "<p>Agree to <b>these</b> terms &amp; conditions</p>"),
+                Note = new LanguageMap("en", note),
                 ConfirmLabel = new LanguageMap("en", "Accept and open"),
                 RoleProviders = [clickthrough]
             },

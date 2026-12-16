@@ -101,6 +101,7 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
         var clickthrough = new List<AccessService?>();
         foreach (var entry in entries)
         {
+            // map each role to provider, drop any the customer doesn't have or doesn't offer
             var resolved = entry.Roles
                 .Where(roleProviderIds.ContainsKey)
                 .Select(r => roleProviderIds[r])
@@ -184,8 +185,8 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
     }
 
     /// <summary>
-    /// Create an 'active' access service offering exactly <paramref name="providers"/>, named after them (e.g.
-    /// "appointment-and-entra", suffixed -2, -3.. if the name is taken) with generic wording that can be edited later.
+    /// Create an 'active' access service offering exactly <paramref name="providers"/>, named after them with generic
+    /// wording that can be edited later.
     /// If another request created it first, that service is returned. Null if it can't be created
     /// </summary>
     private async Task<AccessService?> CreateCombinedService(int customerId, List<AccessService> customerServices,
@@ -196,10 +197,7 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             .DistinctBy(p => p.Id)
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var baseName = string.Join("-and-", roleProviders.Select(p => p.Name));
-        var takenNames = customerServices.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var name = baseName;
-        for (var suffix = 2; takenNames.Contains(name); suffix++) name = $"{baseName}-{suffix}";
+        var name = GetCombinedName(customerServices, roleProviders);
 
         var service = new AccessService
         {
@@ -233,6 +231,19 @@ public class GetServicesDescriptionHandler : IRequestHandler<GetServicesDescript
             .Where(s => s.Customer == customerId)
             .ToListAsync(cancellationToken);
         return FindService(current, providers);
+    }
+
+    /// <summary>
+    /// Get name for combined service. Using provider names concatenated with "-and-" (e.g. "appointment-and-entra",
+    /// suffixed -2, -3.. if the name is taken)
+    /// </summary>
+    private static string GetCombinedName(List<AccessService> customerServices, List<RoleProvider> roleProviders)
+    {
+        var baseName = string.Join("-and-", roleProviders.Select(p => p.Name));
+        var takenNames = customerServices.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = baseName;
+        for (var suffix = 2; takenNames.Contains(name); suffix++) name = $"{baseName}-{suffix}";
+        return name;
     }
 
     /// <summary>

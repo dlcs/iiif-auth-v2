@@ -19,9 +19,10 @@
         else
         {
             <li>
-                @foreach (var paragraph in step.Terms ?? [])
+                @* terms are sanitised HTML, see RoleProviderService.GetTerms *@
+                @foreach (var term in step.Terms ?? [])
                 {
-                    <p class="terms">@paragraph</p>
+                    <div class="terms">@Html.Raw(term)</div>
                 }
                 <a href="@step.Uri">@step.Label</a>
             </li>

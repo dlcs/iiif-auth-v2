@@ -1,6 +1,7 @@
 ﻿using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Appointments;
 using IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning.Oidc;
+using IIIF.Presentation;
 using IIIFAuth2.API.Infrastructure.Web;
 using IIIFAuth2.API.Utils;
 using IIIFAuth2.Core.Data;
@@ -67,19 +68,15 @@ public class RoleProviderService
                         p.RoleProvider.Name.Equals(roleProviderName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        // Steps whenever the service offers several, even if only one is configured for this host, as completing a
-        // step returns to the steps (opening that one provider directly would return to itself)
-        if (roleProviderName == null && accessService.RoleProviders.Count > 1 && providers.Count > 0)
+        if (ShouldRenderSteps(accessService, roleProviderName, providers))
             return await GetSteps(accessService, providers, requestOrigin, cancellationToken);
 
-        switch (providers.Count)
+        // names are unique per customer, so a named step matches at most one provider
+        if (providers.Count == 0)
         {
-            case 0:
-                logger.LogDebug("AccessService '{AccessServiceId}' has no RoleProvider {RoleProviderName}",
-                    accessService.Id, roleProviderName);
-                return null;
-            case > 1:
-                return await GetSteps(accessService, providers, requestOrigin, cancellationToken);
+            logger.LogDebug("AccessService '{AccessServiceId}' has no RoleProvider {RoleProviderName}",
+                accessService.Id, roleProviderName);
+            return null;
         }
 
         var (roleProvider, providerConfiguration) = providers[0];
@@ -91,7 +88,7 @@ public class RoleProviderService
                 // By the time access-service is accessed the user has agreed to terms so we can complete request
                 var clickthroughResult = await clickthroughRoleHandler.CompleteRequest(customerId, requestOrigin,
                     accessService, providerId, providerConfiguration, cancellationToken);
-                return ReturnToSteps(accessService, clickthroughResult, requestOrigin);
+                return RedirectToStepsIfCombined(accessService, clickthroughResult, requestOrigin);
             }
             case RoleProviderType.Oidc:
             {
@@ -172,7 +169,7 @@ public class RoleProviderService
         var result = await oidcRoleProviderHandler.HandleLoginCallback(customerId, roleProvider.Id, roleProvisionToken,
             authCode, urlPathProvider.GetOAuthCallbackPath(customerId, callbackName), providerConfiguration,
             cancellationToken);
-        return ReturnToSteps(accessService, result, new Uri(token.Origin));
+        return RedirectToStepsIfCombined(accessService, result, new Uri(token.Origin));
     }
 
     /// <summary>
@@ -197,7 +194,7 @@ public class RoleProviderService
 
         var result = await appointmentProviderHandler.CompleteRequest(customerId, appointmentKey, requestOrigin,
             accessService, providerConfiguration, cancellationToken);
-        return ReturnToSteps(accessService, result, requestOrigin);
+        return RedirectToStepsIfCombined(accessService, result, requestOrigin);
     }
 
     private Task<AccessService?> GetAccessServices(int customerId, string accessServiceName)
@@ -208,8 +205,8 @@ public class RoleProviderService
     /// window once every step is done) rather than closing the window
     /// </summary>
     /// <remarks>A step needing a significant gesture returns via <see cref="GetStepsUri"/> after the gesture</remarks>
-    private HandleRoleProvisionResponse ReturnToSteps(AccessService accessService, HandleRoleProvisionResponse result,
-        Uri requestOrigin)
+    private HandleRoleProvisionResponse RedirectToStepsIfCombined(AccessService accessService,
+        HandleRoleProvisionResponse result, Uri requestOrigin)
         => accessService.RoleProviders.Count > 1 && result.RoleProvisionHandled
             ? HandleRoleProvisionResponse.Redirect(StepsUri(accessService, requestOrigin.ToString()))
             : result;
@@ -294,22 +291,33 @@ public class RoleProviderService
 
     /// <summary>
     /// The terms the user accepts by completing a clickthrough step: its own service's heading and note, else the
-    /// provider's gesture message. As plain text, the note can contain HTML set by the customer
+    /// provider's gesture message. Returned as HTML safe to render: the heading and note can contain customer-set
+    /// HTML (e.g. a link to the full terms), sanitised to the IIIF subset, and the gesture message is plain text
     /// </summary>
-    /// <remarks>shortcut: HTML is stripped rather than sanitised, render a safe subset if formatting is needed</remarks>
+    /// <remarks>
+    /// The page is on the domain issuing the auth cookie, so the sanitiser runs on every value. ignoreNonHtml: false,
+    /// as the default returns values not wrapped in a tag unsanitised
+    /// </remarks>
     private static List<string> GetTerms(AccessService? ownService, ClickthroughConfiguration configuration)
     {
         var terms = new[] { FirstValue(ownService?.Heading), FirstValue(ownService?.Note) }
-            .OfType<string>()
-            .Select(t => System.Text.RegularExpressions.Regex.Replace(
-                System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(t, "<[^>]*>", " ")),
-                @"\s+", " ").Trim())
-            .Where(t => t.Length > 0)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t!.SanitiseHtml(ignoreNonHtml: false))
+            .Where(t => !string.IsNullOrWhiteSpace(t))
             .ToList();
         if (terms.Count == 0 && !string.IsNullOrWhiteSpace(configuration.GestureMessage))
-            terms.Add(configuration.GestureMessage);
+            terms.Add(System.Net.WebUtility.HtmlEncode(configuration.GestureMessage));
         return terms;
     }
+
+    /// <summary>
+    /// Render the steps page if the service itself (not one of its steps) was opened, it offers several providers and
+    /// at least one is configured for this host. Counts the service's providers rather than those configured for the
+    /// host: opening the only configured one directly would return to the service, and so to itself, when completed
+    /// </summary>
+    private static bool ShouldRenderSteps(AccessService accessService, string? roleProviderName,
+        List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> providers)
+        => roleProviderName == null && accessService.RoleProviders.Count > 1 && providers.Count > 0;
 
     private List<(RoleProvider RoleProvider, IProviderConfiguration Configuration)> GetProviderConfigurationsForHost(
         AccessService accessService)
