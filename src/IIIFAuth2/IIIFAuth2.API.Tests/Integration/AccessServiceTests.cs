@@ -1004,7 +1004,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         // Arrange
         const string path = "/access/99/gesture";
         var validToken = ExpiringToken.GenerateNewToken(DateTime.UtcNow.AddHours(1));
-        var roles = new string[] { DatabaseFixture.ClickthroughRoleUri };
+        var roles = new[] { DatabaseFixture.ClickthroughRoleUri };
         var tokenEntity = await dbContext.RoleProvisionTokens.AddAsync(CreateToken(validToken, false, roles));
         var beforeVersion = tokenEntity.Entity.Version;
         await dbContext.SaveChangesAsync();
@@ -1564,7 +1564,7 @@ public class AccessServiceTests : IClassFixture<AuthWebApplicationFactory>
         request.Headers.Add("Authorization", $"Bearer {accessToken}");
         var response = await httpClient.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>();
+        return (await response.Content.ReadAsStreamAsync()).FromJsonStream<AuthProbeResult2>()!;
     }
 
     [Fact]

@@ -8,7 +8,6 @@ using IIIFAuth2.Core.Data;
 using IIIFAuth2.Core.Data.Entities;
 using IIIFAuth2.Core.Models.Domain;
 using Microsoft.EntityFrameworkCore;
-using Z.EntityFramework.Plus;
 
 namespace IIIFAuth2.API.Infrastructure.Auth.RoleProvisioning;
 
