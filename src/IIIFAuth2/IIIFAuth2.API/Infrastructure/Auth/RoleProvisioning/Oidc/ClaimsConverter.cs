@@ -31,7 +31,6 @@ public class ClaimsConverter
                 return ResultStatus<IReadOnlyCollection<string>>.Unsuccessful();
             }
 
-
             var claimMappings = oidcConfiguration.Mapping ?? new Dictionary<string, string[]>();
             var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var unmappedClaims = new List<Claim>();

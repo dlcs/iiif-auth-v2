@@ -34,11 +34,11 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them (null
-    /// if not granting roles, e.g. OIDC state)
+    /// Create a new RoleProvisionToken for specified roles + customer, recording the role-provider granting them, or
+    /// for OIDC state the provider and access service sign-in started with
     /// </summary>
     public async Task<string> CreateRoleProvisionToken(int customerId, IReadOnlyCollection<string> roles, string origin,
-        Guid? roleProviderId, CancellationToken cancellationToken)
+        Guid? roleProviderId, Guid? accessServiceId, CancellationToken cancellationToken)
     {
         var time = DateTime.UtcNow;
         var token = new RoleProvisionToken
@@ -50,6 +50,7 @@ public class SessionManagementService : SessionManagerBase
             Used = false,
             Origin = origin,
             RoleProviderId = roleProviderId,
+            AccessServiceId = accessServiceId,
         };
 
         await DbContext.RoleProvisionTokens.AddAsync(token, cancellationToken);
@@ -129,24 +130,24 @@ public class SessionManagementService : SessionManagerBase
     }
 
     /// <summary>
-    /// Attempt to create a new session using provided token. This can fail if token has been used, is expired or not
-    /// known
+    /// Attempt to grant the provided token's roles, creating a session if there isn't one, and return the token. This
+    /// can fail if token has been used, is expired or not known
     /// </summary>
-    public async Task<ResultStatus<SessionUser>> TryCreateSessionFromToken(string roleProvisionToken,
+    public async Task<ResultStatus<RoleProvisionToken>> TryCreateSessionFromToken(string roleProvisionToken,
         CancellationToken cancellationToken)
     {
         try
         {
             var token =
                 await TryGetValidUnusedRoleProvisionToken(roleProvisionToken, cancellationToken: cancellationToken);
-            if (token == null) return ResultStatus<SessionUser>.Unsuccessful();
+            if (token == null) return ResultStatus<RoleProvisionToken>.Unsuccessful();
 
             // session + token
             const int expectedRowCount = 2;
-            var sessionUser = await GrantRolesAndIssueCookie(token.Customer, token.RoleProviderId, token.Roles,
+            await GrantRolesAndIssueCookie(token.Customer, token.RoleProviderId, token.Roles,
                 token.Origin, "Grant roles from token", expectedRowCount, cancellationToken);
             Logger.LogDebug("Successfully created Session for token: {Token}", roleProvisionToken);
-            return ResultStatus<SessionUser>.Successful(sessionUser);
+            return ResultStatus<RoleProvisionToken>.Successful(token);
         }
         catch (DbUpdateConcurrencyException dbEx)
         {
@@ -157,7 +158,7 @@ public class SessionManagementService : SessionManagerBase
             Logger.LogError(ex, "Unexpected error creating session user from token {Token}", roleProvisionToken);
         }
         
-        return ResultStatus<SessionUser>.Unsuccessful();
+        return ResultStatus<RoleProvisionToken>.Unsuccessful();
     }
 
     /// <summary>
@@ -297,6 +298,24 @@ public class SessionManagementService : SessionManagerBase
 
         await AuthAspectManager.IssueCookie(sessionUser);
         return sessionUser;
+    }
+
+    /// <summary>
+    /// Ids of the role-providers whose roles or appointments are held by the valid session of the current cookie, for
+    /// customer + origin. Used to show which steps of an access service requiring all of its providers are done
+    /// </summary>
+    public async Task<HashSet<Guid>> GetCurrentSessionRoleProviderIds(int customerId, string origin,
+        CancellationToken cancellationToken)
+    {
+        var session = await GetCurrentSession(customerId, origin, cancellationToken);
+        if (session == null) return [];
+
+        var now = DateTime.UtcNow;
+        var appointmentProviders = await DbContext.SessionAppointments.AsNoTracking()
+            .Where(sa => sa.SessionUserId == session.Id && sa.Appointment.End > now)
+            .Select(sa => sa.Appointment.RoleProviderId)
+            .ToListAsync(cancellationToken);
+        return appointmentProviders.Concat(session.ProviderRoles.Keys).ToHashSet();
     }
 
     private async Task SaveChangesWithRowCountCheck(string operation, int expectedCount = 1,

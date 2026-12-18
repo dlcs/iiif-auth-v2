@@ -19,6 +19,7 @@ public class AuthServicesContext : DbContext
     public DbSet<RoleProvider> RoleProviders { get; set; }
     public DbSet<Role> Roles { get; set; }
     public DbSet<AccessService> AccessServices { get; set; }
+    public DbSet<AccessServiceRoleProvider> AccessServiceRoleProviders { get; set; }
     public DbSet<SessionUser> SessionUsers { get; set; }
     public DbSet<CustomerCookieDomain> CustomerCookieDomains { get; set; }
     
@@ -51,22 +52,38 @@ public class AuthServicesContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder
-            .Entity<Role>()
-            .HasKey(r => new { r.Id, r.Customer });
+        modelBuilder.Entity<Role>(builder =>
+        {
+            builder.HasKey(r => new { r.Id, r.Customer });
+
+            builder
+                .HasOne<RoleProvider>()
+                .WithMany()
+                .HasForeignKey(r => r.RoleProviderId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
 
         modelBuilder.Entity<AccessService>(builder =>
         {
             builder
-                .HasOne(s => s.RoleProvider)
+                .HasMany(s => s.RoleProviders)
                 .WithMany(rp => rp.AccessServices)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .UsingEntity<AccessServiceRoleProvider>(
+                    r => r.HasOne<RoleProvider>().WithMany().HasForeignKey(j => j.RoleProviderId),
+                    l => l.HasOne<AccessService>().WithMany(s => s.RoleProviderLinks).HasForeignKey(j => j.AccessServiceId),
+                    j => j.HasKey(x => new { x.AccessServiceId, x.RoleProviderId }));
 
             builder
                 .HasIndex(s => new { s.Customer, s.Name })
                 .IsUnique();
         });
-        modelBuilder.Entity<AccessService>().Navigation(s => s.RoleProvider).AutoInclude();
+        modelBuilder.Entity<AccessService>().Navigation(s => s.RoleProviders).AutoInclude();
+        modelBuilder.Entity<AccessService>().Navigation(s => s.RoleProviderLinks).AutoInclude();
+
+        modelBuilder
+            .Entity<RoleProvider>()
+            .HasIndex(p => new { p.Customer, p.Name })
+            .IsUnique();
 
         modelBuilder
             .Entity<RoleProvider>()

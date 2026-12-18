@@ -21,8 +21,7 @@ public static class AccessServiceConverter
 
         foreach (var accessService in accessServices)
         {
-            var svc = accessService.ToIIIFModel(pathProvider, useGenericLocationWording);
-            probeService.Service.Add(svc);
+            probeService.Service.Add(accessService.ToIIIFModel(pathProvider, useGenericLocationWording));
         }
 
         return probeService;
@@ -94,7 +93,9 @@ public static class AccessServiceConverter
         if (useGenericLocationWording) return null;
 
         IProviderConfiguration? configuration = null;
-        accessService.RoleProvider?.Configuration.TryGetValue(RoleProviderConfiguration.DefaultKey, out configuration);
+        // wording comes from the provider only when there's one, several places need the service's own wording
+        if (accessService.RoleProviders is [var roleProvider])
+            roleProvider.Configuration.TryGetValue(RoleProviderConfiguration.DefaultKey, out configuration);
         var locationPhrase = (configuration as IpRestrictionConfiguration)?.LocationPhrase;
         return string.IsNullOrWhiteSpace(locationPhrase) ? null : locationPhrase;
     }

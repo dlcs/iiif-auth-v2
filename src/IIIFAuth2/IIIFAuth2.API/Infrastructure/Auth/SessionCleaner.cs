@@ -56,16 +56,16 @@ public class SessionCleaner : SessionManagerBase
 
     private async Task<Guid[]?> GetRoleProviderIds(int customerId, string accessServiceName)
     {
-        var accessService = (await DbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .SingleOrDefault(s => s.Name.Equals(accessServiceName, StringComparison.OrdinalIgnoreCase));
-        if (accessService?.RoleProviderId == null)
+        var accessService = await AccessServiceLookup.GetByName(DbContext, customerId, accessServiceName);
+        if (accessService == null || accessService.RoleProviders.Count == 0)
         {
             Logger.LogDebug("Logout of {CustomerId}:{AccessServiceName} but it has no role-provider", customerId,
                 accessServiceName);
             return null;
         }
         
-        return [accessService.RoleProviderId.Value];
+        // Every provider the service offers
+        return accessService.RoleProviders.Select(p => p.Id).ToArray();
     }
     
     /// <returns>true if the session still holds appointments from other providers</returns>

@@ -31,20 +31,23 @@ public class ClickThroughProviderHandler
         int customerId,
         Uri requestOrigin,
         AccessService accessService,
+        Guid roleProviderId,
         IProviderConfiguration providerConfiguration,
         CancellationToken cancellationToken = default)
     {
         var configuration = providerConfiguration.SafelyGetTypedConfig<ClickthroughConfiguration>();
-        return roleProvisionGranter.CompleteRequest(customerId, accessService.RoleProviderId!.Value, requestOrigin,
+        return roleProvisionGranter.CompleteRequest(customerId, roleProviderId, accessService.Id, requestOrigin,
             configuration,
-            () => GetRolesToBeGranted(customerId, accessService), cancellationToken);
+            () => GetRolesToBeGranted(customerId, accessService, roleProviderId), cancellationToken);
     }
 
-    private async Task<IReadOnlyCollection<string>> GetRolesToBeGranted(int customerId, AccessService accessService)
+    private async Task<IReadOnlyCollection<string>> GetRolesToBeGranted(int customerId, AccessService accessService,
+        Guid roleProviderId)
     {
+        // only this provider's roles, the service could offer other providers
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
         var roles = customerRoles
-            .Where(r => r.AccessServiceId == accessService.Id)
+            .Where(r => r.RoleProviderId == roleProviderId)
             .Select(r => r.Id)
             .ToList();
 

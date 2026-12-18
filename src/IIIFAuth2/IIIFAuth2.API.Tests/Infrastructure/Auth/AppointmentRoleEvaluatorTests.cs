@@ -309,7 +309,7 @@ public class AppointmentRoleEvaluatorTests
     private async Task<string> AddRole(int customer, string name, RoleProviderConfiguration configuration)
     {
         var roleId = $"http://dlcs.test/{customer}/{name}";
-        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Configuration = configuration };
+        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Name = name, Configuration = configuration };
         if (configuration.Values.Any(c => c is AppointmentConfiguration)) providerId = roleProvider.Id;
         var accessService = new AccessService
         {
@@ -317,11 +317,11 @@ public class AppointmentRoleEvaluatorTests
             Customer = customer,
             Name = $"service-{Guid.NewGuid():N}",
             Profile = AccessServiceProfiles.Active,
-            RoleProvider = roleProvider,
+            RoleProviders = [roleProvider],
         };
         await dbContext.AccessServices.AddAsync(accessService);
         await dbContext.Roles.AddAsync(new Role
-            { Id = roleId, Customer = customer, Name = name, AccessServiceId = accessService.Id });
+            { Id = roleId, Customer = customer, Name = name, RoleProviderId = roleProvider.Id });
         await dbContext.SaveChangesAsync();
         return roleId;
     }

@@ -90,7 +90,7 @@ public class AppointmentRules(AuthServicesContext dbContext)
     }
 
     /// <summary>
-    /// All roles must exist for customer and belong to access-services of a single Appointment role-provider
+    /// All roles must exist for customer and be offered by a single Appointment role-provider
     /// </summary>
     private async Task<(Guid? RoleProviderId, string? Error)> ResolveRoleProvider(Appointment appointment,
         CancellationToken cancellationToken)
@@ -98,8 +98,7 @@ public class AppointmentRules(AuthServicesContext dbContext)
         // TODO - once we have RoleProvider/Role management we'll likely have helpers for some of this
         var roles = await dbContext.Roles.AsNoTracking()
             .Where(r => r.Customer == appointment.Customer && appointment.Roles.Contains(r.Id))
-            .Join(dbContext.AccessServices, r => r.AccessServiceId, a => a.Id,
-                (r, a) => new { r.Id, a.RoleProviderId })
+            .Select(r => new { r.Id, r.RoleProviderId })
             .ToListAsync(cancellationToken);
 
         var unknown = appointment.Roles.Except(roles.Select(r => r.Id)).ToList();

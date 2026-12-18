@@ -1,8 +1,9 @@
-﻿using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 
 namespace IIIFAuth2.Core.Data;
 
@@ -65,6 +66,14 @@ public static class AuthServicesContextConfiguration
     private static void SetupOptions(IConfiguration configuration,
         DbContextOptionsBuilder optionsBuilder)
         => optionsBuilder
-            .UseNpgsql(configuration.GetConnectionString(ConnectionStringKey))
+            .UseNpgsql(configuration.GetConnectionString(ConnectionStringKey), UseSingleQuery)
             .UseSnakeCaseNamingConvention();
+
+    /// <summary>
+    /// Load related collections in a single query. AccessService auto-includes 2 collections (RoleProviders and
+    /// RoleProviderLinks), both from the same small join table, so splitting would only add round trips. Setting this
+    /// explicitly also stops EF logging MultipleCollectionIncludeWarning for every such query
+    /// </summary>
+    public static void UseSingleQuery(NpgsqlDbContextOptionsBuilder npgsql)
+        => npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SingleQuery);
 }

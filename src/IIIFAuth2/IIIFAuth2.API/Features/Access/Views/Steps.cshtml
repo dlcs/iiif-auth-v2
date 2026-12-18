@@ -1,0 +1,33 @@
+@model IIIFAuth2.API.Infrastructure.Auth.Models.StepsModel
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+    <title>@Model.Title</title>
+</head>
+<body>
+<h1>@Model.Title</h1>
+<p>Complete every step to continue.</p>
+<ol>
+    @foreach (var step in Model.Steps)
+    {
+        if (step.Done)
+        {
+            <li class="done">@step.Label (done)</li>
+        }
+        else
+        {
+            <li>
+                @* terms are sanitised HTML, see RoleProviderService.GetTerms *@
+                @foreach (var term in step.Terms ?? [])
+                {
+                    <div class="terms">@Html.Raw(term)</div>
+                }
+                <a href="@step.Uri">@step.Label</a>
+            </li>
+        }
+    }
+</ol>
+</body>
+</html>

@@ -237,22 +237,6 @@ public class IpRoleEvaluatorTests
         result.Should().BeSameAs(IpRoleEvaluation.Empty);
     }
 
-    [Fact]
-    public async Task Evaluate_Empty_IfAccessServiceHasNoRoleProvider()
-    {
-        // Arrange
-        const int customer = 9011;
-        const string role = "http://dlcs.test/9011/no-provider";
-        await AddRole(customer, role, null);
-        var sut = GetSut("10.0.0.5");
-
-        // Act
-        var result = await sut.Evaluate(customer, [role]);
-
-        // Assert
-        result.Should().BeSameAs(IpRoleEvaluation.Empty);
-        AssertMismatchLogged(0);
-    }
 
     private IpRoleEvaluator GetSut(string? clientIp, string host = DefaultHost)
     {
@@ -293,24 +277,23 @@ public class IpRoleEvaluatorTests
             }
         };
 
-    private async Task AddRole(int customer, string roleId, RoleProviderConfiguration? configuration)
+    private async Task AddRole(int customer, string roleId, RoleProviderConfiguration configuration)
     {
+        var roleProvider = new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Name = roleId.Split('/')[^1], Configuration = configuration };
         var accessService = new AccessService
         {
             Id = Guid.NewGuid(),
             Customer = customer,
             Name = $"service-{Guid.NewGuid():N}",
-            Profile = configuration?.Values.Any(c => c is IpRestrictionConfiguration) == true
+            Profile = configuration.Values.Any(c => c is IpRestrictionConfiguration)
                 ? AccessServiceProfiles.External
                 : AccessServiceProfiles.Active,
-            RoleProvider = configuration == null
-                ? null
-                : new RoleProvider { Id = Guid.NewGuid(), Customer = customer, Configuration = configuration },
+            RoleProviders = [roleProvider],
         };
         await dbContext.AccessServices.AddAsync(accessService);
         await dbContext.Roles.AddAsync(new Role
         {
-            Id = roleId, Customer = customer, Name = roleId.Split('/')[^1], AccessServiceId = accessService.Id
+            Id = roleId, Customer = customer, Name = roleId.Split('/')[^1], RoleProviderId = roleProvider.Id
         });
         await dbContext.SaveChangesAsync();
     }

@@ -7,8 +7,8 @@ namespace IIIFAuth2.API.Infrastructure.Auth;
 internal static class RoleProviderLookup
 {
     /// <summary>
-    /// Get a lookup of role-id:(role-provider id, provider type), for requested roles whose access-service has a
-    /// role-provider with a configuration
+    /// Get a lookup of role-id:(role-provider id, provider type), for requested roles whose role-provider has a
+    /// configuration
     /// </summary>
     public static async Task<Dictionary<string, (Guid RoleProviderId, RoleProviderType Type)>> GetRoleProviders(
         AuthServicesContext dbContext,
@@ -20,27 +20,23 @@ internal static class RoleProviderLookup
         if (roles.Count == 0) return lookup;
 
         var customerRoles = await dbContext.Roles.GetCachedCustomerRecords(customerId, CacheKeys.Roles);
-        var accessServices =
-            (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .ToDictionary(a => a.Id);
+        var roleProviders =
+            (await dbContext.RoleProviders.GetCachedCustomerRecords(customerId, CacheKeys.RoleProviders))
+            .ToDictionary(p => p.Id);
         var host = httpContextAccessor.SafeHttpContext().Request.Host.Value ?? string.Empty;
 
         foreach (var role in customerRoles.Where(r => roles.Contains(r.Id)))
         {
-            if (!accessServices.TryGetValue(role.AccessServiceId, out var accessService) ||
-                accessService.RoleProvider == null)
-            {
-                continue;
-            }
-            var configuration = accessService.RoleProvider.Configuration.GetConfigurationOrDefault(host);
-            if (configuration != null) lookup[role.Id] = (accessService.RoleProvider.Id, configuration.Config);
+            if (!roleProviders.TryGetValue(role.RoleProviderId, out var roleProvider)) continue;
+            var configuration = roleProvider.Configuration.GetConfigurationOrDefault(host);
+            if (configuration != null) lookup[role.Id] = (roleProvider.Id, configuration.Config);
         }
 
         return lookup;
     }
 
     /// <summary>
-    /// Get a lookup of role-id:provider configuration, for requested roles whose access-service's role-provider has
+    /// Get a lookup of role-id:provider configuration, for requested roles whose role-provider has
     /// a configuration of type <typeparamref name="T"/>. The provider type is authoritative, a mismatch with the role
     /// prefix (checked by <paramref name="hasRolePrefix"/>) is logged only.
     /// </summary>
@@ -60,17 +56,17 @@ internal static class RoleProviderLookup
         var requestedRoles = customerRoles.Where(r => roles.Contains(r.Id)).ToList();
         if (requestedRoles.Count == 0) return lookup;
 
-        var accessServices =
-            (await dbContext.AccessServices.GetCachedCustomerRecords(customerId, CacheKeys.AccessService))
-            .ToDictionary(a => a.Id);
+        var roleProviders =
+            (await dbContext.RoleProviders.GetCachedCustomerRecords(customerId, CacheKeys.RoleProviders))
+            .ToDictionary(p => p.Id);
         // Called internally by Orchestrator, so this is the host Orchestrator calls (unless it forwards
         // x-forwarded-host) rather than the public host. In practice these providers use "default" config
         var host = httpContextAccessor.SafeHttpContext().Request.Host.Value ?? string.Empty;
 
         foreach (var role in requestedRoles)
         {
-            var configuration = accessServices.TryGetValue(role.AccessServiceId, out var accessService)
-                ? accessService.RoleProvider?.Configuration.GetConfigurationOrDefault(host)
+            var configuration = roleProviders.TryGetValue(role.RoleProviderId, out var roleProvider)
+                ? roleProvider.Configuration.GetConfigurationOrDefault(host)
                 : null;
 
             var isProvider = configuration is T;

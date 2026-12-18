@@ -9,7 +9,6 @@ public class AccessService : IHaveCustomer
 {
     public Guid Id { get; set; }
     public int Customer { get; set; } 
-    public Guid? RoleProviderId { get; set; }
 
     public string Name { get; set; } = null!;
     
@@ -53,5 +52,14 @@ public class AccessService : IHaveCustomer
     /// </summary>
     public LanguageMap? AccessTokenErrorNote { get; set; }
     
-    public RoleProvider? RoleProvider { get; set; }
+    /// <summary>
+    /// The role-providers offered by this access service. With more than 1 the user must complete every one of them
+    /// (e.g. sign in AND enter an appointment key), rendered as steps. Used for AND role entries
+    /// </summary>
+    public List<RoleProvider> RoleProviders { get; set; } = new();
+
+    /// <summary>
+    /// How each of <see cref="RoleProviders"/> is presented by this access service
+    /// </summary>
+    public List<AccessServiceRoleProvider> RoleProviderLinks { get; set; } = new();
 }

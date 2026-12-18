@@ -1,4 +1,4 @@
-using IIIFAuth2.API.Infrastructure.Auth.Models;
+﻿using IIIFAuth2.API.Infrastructure.Auth.Models;
 using IIIFAuth2.API.Infrastructure.Web;
 using IIIFAuth2.API.Settings;
 using IIIFAuth2.Core.Data;
@@ -89,10 +89,11 @@ public class AppointmentProviderHandler
     {
         // No appointment caching, just lookup by token. Expectation is the user will enter their token correctly
         var token = appointmentKey?.Trim();
+        var providerIds = accessService.RoleProviders.Select(p => p.Id).ToList();
         var appointment = string.IsNullOrEmpty(token)
             ? null
             : await dbContext.Appointments.AsNoTracking().SingleOrDefaultAsync(a =>
-                    a.Customer == customerId && a.Token == token && a.RoleProviderId == accessService.RoleProviderId,
+                    a.Customer == customerId && a.Token == token && providerIds.Contains(a.RoleProviderId),
                 cancellationToken);
         return appointment;
     }

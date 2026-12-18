@@ -71,21 +71,41 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("profile");
 
-                    b.Property<Guid?>("RoleProviderId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("role_provider_id");
-
                     b.HasKey("Id")
                         .HasName("pk_access_services");
-
-                    b.HasIndex("RoleProviderId")
-                        .HasDatabaseName("ix_access_services_role_provider_id");
 
                     b.HasIndex("Customer", "Name")
                         .IsUnique()
                         .HasDatabaseName("ix_access_services_customer_name");
 
                     b.ToTable("access_services", (string)null);
+                });
+
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessServiceRoleProvider", b =>
+                {
+                    b.Property<Guid>("AccessServiceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("access_service_id");
+
+                    b.Property<Guid>("RoleProviderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("role_provider_id");
+
+                    b.Property<string>("Label")
+                        .HasColumnType("text")
+                        .HasColumnName("label");
+
+                    b.Property<int?>("Ordinal")
+                        .HasColumnType("integer")
+                        .HasColumnName("ordinal");
+
+                    b.HasKey("AccessServiceId", "RoleProviderId")
+                        .HasName("pk_access_service_role_providers");
+
+                    b.HasIndex("RoleProviderId")
+                        .HasDatabaseName("ix_access_service_role_providers_role_provider_id");
+
+                    b.ToTable("access_service_role_providers", (string)null);
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.Appointment", b =>
@@ -196,17 +216,20 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("customer");
 
-                    b.Property<Guid>("AccessServiceId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("access_service_id");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<Guid>("RoleProviderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("role_provider_id");
+
                     b.HasKey("Id", "Customer")
                         .HasName("pk_roles");
+
+                    b.HasIndex("RoleProviderId")
+                        .HasDatabaseName("ix_roles_role_provider_id");
 
                     b.ToTable("roles", (string)null);
                 });
@@ -227,8 +250,17 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("customer");
 
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
                     b.HasKey("Id")
                         .HasName("pk_role_providers");
+
+                    b.HasIndex("Customer", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_role_providers_customer_name");
 
                     b.ToTable("role_providers", (string)null);
                 });
@@ -238,6 +270,10 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("AccessServiceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("access_service_id");
 
                     b.Property<DateTime>("Created")
                         .HasColumnType("timestamp with time zone")
@@ -354,14 +390,21 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.ToTable("session_users", (string)null);
                 });
 
-            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessService", b =>
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessServiceRoleProvider", b =>
                 {
-                    b.HasOne("IIIFAuth2.Core.Data.Entities.RoleProvider", "RoleProvider")
-                        .WithMany("AccessServices")
-                        .HasForeignKey("RoleProviderId")
-                        .HasConstraintName("fk_access_services_role_providers_role_provider_id");
+                    b.HasOne("IIIFAuth2.Core.Data.Entities.AccessService", null)
+                        .WithMany("RoleProviderLinks")
+                        .HasForeignKey("AccessServiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_access_service_role_providers_access_services_access_servic");
 
-                    b.Navigation("RoleProvider");
+                    b.HasOne("IIIFAuth2.Core.Data.Entities.RoleProvider", null)
+                        .WithMany()
+                        .HasForeignKey("RoleProviderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_access_service_role_providers_role_providers_role_provider_");
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.Appointment", b =>
@@ -374,6 +417,16 @@ namespace IIIFAuth2.Core.Data.Migrations
                         .HasConstraintName("fk_appointments_role_providers_role_provider_id");
 
                     b.Navigation("RoleProvider");
+                });
+
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.Role", b =>
+                {
+                    b.HasOne("IIIFAuth2.Core.Data.Entities.RoleProvider", null)
+                        .WithMany()
+                        .HasForeignKey("RoleProviderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_roles_role_providers_role_provider_id");
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.SessionAppointment", b =>
@@ -397,9 +450,9 @@ namespace IIIFAuth2.Core.Data.Migrations
                     b.Navigation("SessionUser");
                 });
 
-            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.RoleProvider", b =>
+            modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.AccessService", b =>
                 {
-                    b.Navigation("AccessServices");
+                    b.Navigation("RoleProviderLinks");
                 });
 
             modelBuilder.Entity("IIIFAuth2.Core.Data.Entities.SessionUser", b =>

@@ -27,7 +27,8 @@ public interface IUrlPathProvider
     /// <summary>
     /// Get the path oauth2 identity provider will callback after login
     /// </summary>
-    Uri GetAccessServiceOAuthCallbackPath(AccessService accessService);
+    /// <remarks>Per role-provider, <paramref name="name"/> is its name. Older callbacks used the access service name</remarks>
+    Uri GetOAuthCallbackPath(int customerId, string name);
 
     /// <summary>
     /// Get the path for AccessService
@@ -94,14 +95,15 @@ public class UrlPathProvider : IUrlPathProvider
     }
 
     /// <inheritdoc />
-    public Uri GetAccessServiceOAuthCallbackPath(AccessService accessService)
+    public Uri GetOAuthCallbackPath(int customerId, string name)
     {
         const string defaultPathTemplate = "/access/{customerId}/{accessService}/oauth2/callback";
         
+        // {accessService} kept as the placeholder so configured templates don't change, it's the role-provider name
         var template = GetTemplate(apiSettings.Auth.OAuthCallbackPathTemplateForDomain, defaultPathTemplate);
         var populatedTemplate = template
-            .Replace("{customerId}", accessService.Customer.ToString())
-            .Replace("{accessService}", accessService.Name);
+            .Replace("{customerId}", customerId.ToString())
+            .Replace("{accessService}", name);
         
         var baseUrl = GetCurrentBaseUrl();
         var builder = new UriBuilder(baseUrl)

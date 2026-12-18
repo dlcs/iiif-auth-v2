@@ -34,6 +34,23 @@ public class AccessController : AuthBaseController
     }
 
     /// <summary>
+    /// Handle Client interaction with a specific role-provider of an Access Service that offers several, e.g. from
+    /// the steps page
+    /// </summary>
+    [HttpGet]
+    [Route("{customerId}/{accessServiceName}/{roleProviderName}")]
+    public Task<IActionResult> AccessServiceProvider(
+        [FromRoute] int customerId,
+        [FromRoute] string accessServiceName,
+        [FromRoute] string roleProviderName,
+        [FromQuery] Uri origin,
+        CancellationToken cancellationToken)
+    {
+        var initiate = new InitiateRoleProvisionRequest(customerId, accessServiceName, origin, roleProviderName);
+        return RoleProvisionResponseConverter(initiate, accessServiceName, cancellationToken);
+    }
+
+    /// <summary>
     /// Handle appointment key posted from appointment key form, rendered by Appointment access services
     /// </summary>
     [HttpPost]
@@ -62,26 +79,29 @@ public class AccessController : AuthBaseController
         return await HandleRequest(async () =>
         {
             var initiate = new HandleRoleProvisionToken(singleUseToken);
-            var errorMessage = await Mediator.Send(initiate, cancellationToken);
+            var result = await Mediator.Send(initiate, cancellationToken);
 
-            return View("CloseWindow", errorMessage);
+            return result.StepsUri != null
+                ? Redirect(result.StepsUri.ToString())
+                : View("CloseWindow", result.ErrorMessage);
         });
     }
 
     /// <summary>
-    /// Callback handler after user has authenticated with 3rd party oauth provider
+    /// Callback handler after user has authenticated with 3rd party oauth provider. <paramref name="callbackName"/> is
+    /// the role-provider name, or an access service name for callbacks registered before they were per role-provider
     /// </summary>
     [HttpGet]
-    [Route("{customerId}/{accessServiceName}/oauth2/callback")]
+    [Route("{customerId}/{callbackName}/oauth2/callback")]
     public Task<IActionResult> Oauth2Callback(
             [FromRoute] int customerId,
-            [FromRoute] string accessServiceName,
+            [FromRoute] string callbackName,
             [FromQuery] string code,
             [FromQuery(Name = "state")] string roleProvisionToken,
             CancellationToken cancellationToken)
     {
-        var oauth2Callback = new HandleOAuth2Callback(customerId, accessServiceName, code, roleProvisionToken);
-        return RoleProvisionResponseConverter(oauth2Callback, accessServiceName, cancellationToken);
+        var oauth2Callback = new HandleOAuth2Callback(customerId, callbackName, code, roleProvisionToken);
+        return RoleProvisionResponseConverter(oauth2Callback, callbackName, cancellationToken);
     }
 
     /// <summary>
@@ -125,6 +145,11 @@ public class AccessController : AuthBaseController
             if (provisionRoleResponse.SignificantGestureRequired)
             {
                 return View("SignificantGesture", provisionRoleResponse.SignificantGestureModel);
+            }
+
+            if (provisionRoleResponse.StepsModel != null)
+            {
+                return View("Steps", provisionRoleResponse.StepsModel);
             }
 
             if (provisionRoleResponse.AppointmentKeyModel != null)
